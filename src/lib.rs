@@ -6,6 +6,7 @@ pub mod card;
 pub mod expr;
 pub mod extract;
 pub mod initvar;
+pub mod machine;
 mod macros;
 pub mod mvu;
 pub mod reduce;

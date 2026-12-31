@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{
     expr::{Expr, lit, not, op},
-    template::{Act, Env, Fail, Fate, Run, normal, read},
+    template::{Act, Env, Fail, Fate, Run, SHARED, condition_with, normal, read},
 };
 
 /// Macros that stand for something only the host knows. Alone in a text they
@@ -51,6 +51,8 @@ impl Run<'_> {
                 Node::Text(range) => Some(range),
                 // A placeholder stays in the sentence it stands in.
                 Node::Macro(call) if call.body.is_none() && call.args.is_empty() && HOST.contains(&call.name.as_str()) => Some(&call.range),
+                // The host leaves a macro nobody defined as it is written.
+                Node::Macro(call) if call.body.is_none() && !self.scripted && self.nobody_knows(call, env) => Some(&call.range),
                 Node::Macro(_) => None,
             };
             if let Some(range) = whole {
@@ -79,6 +81,14 @@ impl Run<'_> {
             }
         }
         self.show(open, guard);
+    }
+
+    fn nobody_knows(&self, call: &Macro, env: &Env) -> bool {
+        const ACTS: &[&str] = &["//", "comment", "banned", "if", "setvar", "addvar", "incvar", "decvar", "deletevar", "flushvar", "setvarkey", "setvarindex"];
+        if call.closes || call.name == "else" {
+            return true;
+        }
+        !ACTS.contains(&scoped(&call.name).0) && shorthand(self.text, call).is_none() && self.macro_value(call, env).is_err_and(|reason| reason.starts_with("unknown macro"))
     }
 
     fn show(&mut self, range: Option<Range<usize>>, guard: &Expr) {
@@ -258,6 +268,32 @@ impl Run<'_> {
                 lit((if name == "space" { " " } else { "\n" }).repeat(times.min(1000)))
             }
             "noop" => lit(""),
+            "?" => {
+                // A sum or comparison; what is inside is put in by name.
+                let mut inner = Env::new();
+                let mut line = String::new();
+                for node in call.args.first().ok_or("works out nothing")? {
+                    match node {
+                        Node::Text(range) => line += &self.text[range.clone()],
+                        Node::Macro(call) => {
+                            let name = format!("__m{}", inner.len());
+                            line += &name;
+                            let value = self.macro_value(call, env)?;
+                            inner.insert(name, if call.name == "?" { value } else { op("number", vec![value]) });
+                        }
+                    }
+                }
+                let line = regex::Regex::new(r"([^=<>!])=([^=])").expect("the pattern is fixed").replace_all(&line, "$1==$2").into_owned();
+                let line = regex::Regex::new(r"&+").expect("the pattern is fixed").replace_all(&line, "&&").into_owned();
+                let line = regex::Regex::new(r"\|+").expect("the pattern is fixed").replace_all(&line, "||").into_owned();
+                let value = condition_with(&line, &inner)?;
+                let mut foreign = false;
+                value.walk(&mut |part| foreign |= matches!(part, Expr::Var(path) if path.starts_with(SHARED)));
+                if foreign {
+                    return Err("sum with words in it".into());
+                }
+                value
+            }
             name if HOST.contains(&name) => {
                 let mut args = vec![lit(name)];
                 for at in 0..call.args.len() {
@@ -432,6 +468,9 @@ fn read_macro(text: &str, range: Range<usize>) -> Macro {
     let make = |name: String, args, closes| Macro { range: range.clone(), close: None, name, args, body: None, closes };
     if text[at..inside.end].starts_with("//") {
         return make("//".into(), Vec::new(), false);
+    }
+    if let Some(sum) = text[at..inside.end].strip_prefix("? ") {
+        return make("?".into(), vec![pair(parse(text, inside.end - sum.len()..inside.end))], false);
     }
     while let Some(flag) = text[at..inside.end].chars().next().filter(|c| matches!(c, '!' | '?' | '~' | '>' | '/' | '#') || c.is_whitespace()) {
         closes |= flag == '/';

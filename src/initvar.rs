@@ -10,7 +10,7 @@ pub fn parse(text: &str, root: &str) -> Option<Vec<(String, Value, Option<String
         let rest = rest.split_once('\n').map_or("", |(_, rest)| rest);
         rest.trim_end().trim_end_matches("```")
     });
-    let tree: Value = serde_json::from_str(text).ok().or_else(|| serde_yaml_ng::from_str(text).ok())?;
+    let tree: Value = serde_json::from_str(text).ok().or_else(|| json5::from_str(text).ok()).or_else(|| serde_yaml_ng::from_str(text).ok())?;
     let mut out = Vec::new();
     leaves(root, tree.as_object()?, &mut out);
     Some(out)

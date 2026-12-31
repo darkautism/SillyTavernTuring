@@ -49,6 +49,28 @@ pub fn condition(expr: &Expr) -> Expr {
     op("and", rest)
 }
 
+/// Works out again everything a replaced part may have settled.
+pub fn fold_all(expr: &Expr) -> Expr {
+    match expr {
+        Expr::Op(name, args) => op(name, args.iter().map(fold_all).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Drops the parts of a condition that hold for every value the variable can
+/// have; false when none of the values meets it.
+pub fn within(expr: &Expr, path: &str, values: &[Option<Value>]) -> Expr {
+    let mut parts = Vec::new();
+    flatten(expr.clone(), "and", &mut parts);
+    let about: Vec<bool> = parts.iter().map(|part| subject(part).is_some_and(|other| other == path)).collect();
+    let meets = |value: &Option<Value>| parts.iter().zip(&about).all(|(part, about)| !about || holds(part, path, value));
+    if !values.iter().any(meets) {
+        return lit(false);
+    }
+    let rest = parts.iter().zip(&about).filter(|(part, about)| !**about || !values.iter().all(|value| holds(part, path, value)));
+    op("and", rest.map(|(part, _)| part.clone()).collect())
+}
+
 fn flatten(expr: Expr, name: &str, out: &mut Vec<Expr>) {
     match expr {
         Expr::Op(inner, args) if inner == name => args.into_iter().for_each(|arg| flatten(arg, name, out)),
@@ -64,6 +86,21 @@ fn truth(expr: &Expr, flip: bool) -> Expr {
     let Expr::Op(name, args) = expr else {
         return if flip { op("not", vec![expr.clone()]) } else { expr.clone() };
     };
+    // A test of a choice is a choice of tests, once one of them is settled.
+    if let Some((at, [test, yes, no])) = args.iter().enumerate().find_map(|(at, arg)| match arg {
+        Expr::Op("if", inner) if !matches!(*name, "and" | "or" | "not" | "bool" | "if" | "??") => Some((at, inner.as_slice())),
+        _ => None,
+    }) {
+        let with = |branch: &Expr| {
+            let mut args = args.clone();
+            args[at] = branch.clone();
+            op(name, args)
+        };
+        let (yes, no) = (with(yes), with(no));
+        if yes.constant().is_some() || no.constant().is_some() {
+            return truth(&op("if", vec![test.clone(), yes, no]), flip);
+        }
+    }
     let join = |name: &'static str, parts: Vec<Expr>| op(name, parts);
     match (*name, args.as_slice()) {
         ("not", [inner]) => truth(inner, !flip),
@@ -99,7 +136,7 @@ fn truth(expr: &Expr, flip: bool) -> Expr {
 }
 
 /// The one variable a test is about, when it only compares it with constants.
-fn subject(expr: &Expr) -> Option<String> {
+pub(crate) fn subject(expr: &Expr) -> Option<String> {
     fn see(expr: &Expr, found: &mut BTreeSet<String>) -> bool {
         match expr {
             Expr::Var(path) => {
@@ -137,13 +174,13 @@ impl World for One<'_> {
     }
 }
 
-fn holds(expr: &Expr, path: &str, value: &Option<Value>) -> bool {
+pub(crate) fn holds(expr: &Expr, path: &str, value: &Option<Value>) -> bool {
     truthy(&expr.eval(&One(path, value)))
 }
 
 /// One value of every kind the tests can tell apart: each number they name
 /// and one in every gap, as a number, as text and in a list, and each text.
-fn samples<'e>(tests: impl Iterator<Item = &'e Expr>) -> Vec<Option<Value>> {
+pub(crate) fn samples<'e>(tests: impl Iterator<Item = &'e Expr>) -> Vec<Option<Value>> {
     let mut numbers = vec![0.0, 1.0];
     let mut texts: BTreeSet<String> = ["", " ", "\u{1}text"].map(String::from).into();
     for test in tests {

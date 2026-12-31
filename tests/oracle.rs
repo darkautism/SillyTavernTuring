@@ -92,7 +92,7 @@ fn plain(value: Option<Value>) -> Option<Value> {
 fn states(steps: &[stt::template::Step]) -> Vec<Value> {
     let (mut paths, mut values) = (BTreeSet::new(), vec![json!(0), json!(1), json!(7.5), json!("x"), json!(""), json!("12abc"), json!(true)]);
     let mut see = |expr: &Expr| expr.walk(&mut |part| match part {
-        Expr::Var(path) if !path.is_empty() => drop(paths.insert(path.clone())),
+        Expr::Var(path) if !path.is_empty() && !path.starts_with('$') => drop(paths.insert(path.clone())),
         Expr::Lit(value @ (Value::String(_) | Value::Number(_))) => {
             values.push(value.clone());
             if let Some(n) = value.as_i64() {

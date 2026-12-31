@@ -366,20 +366,20 @@ entry-setting	order	{"key":["a"],"keysecondary":["b","c"],"selective":true,"cont
 entry-setting	group	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","group":"g"}
 entry-setting	groupWeight	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","groupWeight":20}
 entry-setting	disable	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","disable":true}
-entry-setting	recursion	
-entry-setting	excludeRecursion	
-entry-setting	preventRecursion	
-entry-setting	delayUntilRecursion	
-entry-setting	useGroupScoring	
-entry-setting	groupOverride	
-entry-setting	ignoreBudget	
-entry-setting	role	
-entry-setting	triggers	
-entry-setting	characterFilter	
+entry-setting	recursion	{"key":["other"],"content":"x","extensions":{}}
+entry-setting	excludeRecursion	{"key":["other"],"content":"x","excludeRecursion":true}
+entry-setting	preventRecursion	{"key":["other"],"content":"x","preventRecursion":true}
+entry-setting	delayUntilRecursion	{"key":["other"],"content":"x","delayUntilRecursion":true}
+entry-setting	useGroupScoring	{"key":["other"],"content":"x","useGroupScoring":true,"group":"g"}
+entry-setting	groupOverride	{"key":["other"],"content":"x","groupOverride":true,"group":"g"}
+entry-setting	ignoreBudget	{"key":["other"],"content":"x","ignoreBudget":true}
+entry-setting	role	{"key":["other"],"content":"x","role":1}
+entry-setting	triggers	{"key":["other"],"content":"x","triggers":["normal"]}
+entry-setting	characterFilter	{"key":["other"],"content":"x","characterFilter":{"isExclude":false,"names":["a"],"tags":[]}}
 entry-setting	automationId	
-entry-setting	matchPersonaDescription	
-entry-setting	outletName	
-entry-setting	regex keys	
+entry-setting	matchPersonaDescription	{"key":["other"],"content":"x","matchPersonaDescription":true}
+entry-setting	outletName	{"key":["other"],"content":"x","outletName":"cot","position":7}
+entry-setting	regex keys	{"key":["/oth(er|ers)/i"],"content":"x"}
 slash-command	/	
 slash-command	?	
 slash-command	abort	

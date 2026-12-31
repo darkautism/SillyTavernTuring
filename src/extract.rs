@@ -8,7 +8,9 @@ use serde_json::{Map, Value, json};
 use crate::{
     card::{self, Entry},
     expr::{Expr, and, lit, not, op},
-    initvar, mvu, reduce,
+    initvar,
+    machine::{self, Move, Phase},
+    mvu, reduce,
     template::{self, Act, Fate, Step, lower},
 };
 
@@ -21,6 +23,11 @@ pub struct Extraction {
     /// Removed because it can have no effect, each with the reason.
     pub eliminated: Vec<Residue>,
     pub ledger: Ledger,
+    /// The card brings scripts, which may give macros of their own a meaning.
+    #[serde(skip)]
+    scripted: bool,
+    #[serde(skip)]
+    names: Vec<Rule>,
 }
 
 /// Text that never changes.
@@ -45,6 +52,11 @@ pub struct State {
     /// Kept by the host's own machinery, never named in the card.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub implicit: bool,
+    /// The ranges of values the card's conditions tell apart.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub phases: Vec<Phase>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Move>,
     pub read_by: BTreeSet<String>,
     pub written_by: BTreeSet<String>,
 }
@@ -108,6 +120,9 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, String> {
     let mut out = Extraction::default();
     let mut model_writes = None;
     if let Some((at, card)) = parts.card {
+        out.scripted = card.get("extensions").and_then(Value::as_object).is_some_and(|all| {
+            ["tavern_helper", "TavernHelper_scripts"].iter().any(|key| all.get(*key).is_some_and(|value| !scripts_are_empty(value)))
+        });
         out.fields(at, card);
         if let Some(extensions) = card.get("extensions").and_then(Value::as_object) {
             out.extensions(&format!("{at}/extensions"), extensions, parts.book.is_some());
@@ -125,6 +140,9 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, String> {
             place: Value::Null,
         });
     }
+    out.share();
+    out.connect();
+    machine::solve(&mut out);
     out.connect();
     let ledger = &out.ledger;
     assert_eq!(ledger.input, ledger.data + ledger.state + ledger.rules + ledger.residue + ledger.eliminated, "every byte is accounted for");
@@ -185,7 +203,7 @@ impl Extraction {
             }
             return self.text(from, "", &text[at..], when, place);
         }
-        let lowered = lower(text);
+        let lowered = template::lower_with(text, self.scripted);
         for (range, fate) in &lowered.spans {
             self.count(*fate, range.len());
             if *fate == Fate::Eliminated {
@@ -194,6 +212,9 @@ impl Extraction {
         }
         for (range, reason) in lowered.left {
             self.leave(from, reason, &text[range]);
+        }
+        for (name, to) in lowered.names {
+            self.names.push(Rule { from: from.into(), name: name.clone(), when: when.clone(), effect: Effect::Set { path: format!("{}{name}", template::SHARED), to }, place: place.clone() });
         }
         for Step { guard, act } in lowered.steps {
             let when = reduce::condition(&and(when.clone(), guard));
@@ -268,18 +289,55 @@ impl Extraction {
                     }
                 }
                 _ if scripts_are_empty(value) => {}
-                "tavern_helper" | "TavernHelper_scripts" => {
+                "tavern_helper" | "TavernHelper_scripts" => self.scripts(&from, value),
+                key => {
+                    // Settings of some other program. The host never reads
+                    // them, so they are data unless they carry code.
                     let text = value.to_string();
-                    self.count(Fate::Residue, text.len());
-                    self.leave(&from, "script (JavaScript)", &text);
-                }
-                _ => {
-                    let text = value.to_string();
-                    self.count(Fate::Residue, text.len());
-                    self.leave(&from, "unknown extension", &text);
+                    let code = ["<%", "<script", "=>", "function(", "function ("].iter().any(|mark| text.contains(mark));
+                    if code {
+                        self.count(Fate::Residue, text.len());
+                        self.leave(&from, "unknown extension with code in it", &text);
+                    } else {
+                        self.count(Fate::Data, text.len());
+                        self.datum(&from, key, &text);
+                    }
                 }
             }
         }
+    }
+
+    /// Tavern Helper's scripts, in whichever of its layouts.
+    fn scripts(&mut self, from: &str, value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().enumerate().for_each(|(index, item)| self.scripts(&format!("{from}/{index}"), item)),
+            Value::Object(map) => match map.get("content").and_then(Value::as_str) {
+                Some(code) => {
+                    if map.get("enabled").and_then(Value::as_bool) == Some(false) {
+                        return self.drop(&format!("{from}/content"), "switched off", code);
+                    }
+                    let name = map.get("name").and_then(Value::as_str).unwrap_or_default();
+                    self.script(&format!("{from}/content"), name, code);
+                }
+                None => map.iter().for_each(|(key, item)| self.scripts(&format!("{from}/{key}"), item)),
+            },
+            _ => {}
+        }
+    }
+
+    fn script(&mut self, from: &str, name: &str, code: &str) {
+        if code.trim().is_empty() {
+            return;
+        }
+        // The library whose behaviour is modelled here, and nothing else.
+        let known = regex::Regex::new(r#"^\s*import\s*\(?\s*['"]https?://[^'"]*/MagicalAstrogy/MagVarUpdate(@[^/'"]*)?/artifact/bundle(\.min)?\.js['"]\s*\)?\s*;?\s*$"#).expect("the pattern is fixed");
+        if known.is_match(code) {
+            self.count(Fate::Rules, code.len());
+            self.rules.push(Rule { from: from.into(), name: name.into(), when: lit(true), effect: Effect::Tell { what: "library", with: vec![lit("MVU")] }, place: Value::Null });
+            return;
+        }
+        self.count(Fate::Residue, code.len());
+        self.leave(from, "script (JavaScript)", code);
     }
 
     /// A rewriting rule is already data; a page with code in it is not.
@@ -316,9 +374,8 @@ impl Extraction {
         let entries = Entry::all(at, book);
         let named: BTreeSet<String> = entries.iter().map(Entry::name).collect();
         let first_rule = self.rules.len();
-        // Only a book that says no is known not to; a loose one leaves it to
-        // the host's settings.
         let recursive = book.get("recursive_scanning").and_then(Value::as_bool) != Some(false);
+        let sources: Vec<Source> = if recursive { entries.iter().filter_map(Source::of).collect() } else { Vec::new() };
         for entry in &entries {
             let (from, name, text) = (format!("{}/content", entry.at), entry.name(), entry.text());
             let lower = name.to_lowercase();
@@ -373,15 +430,10 @@ impl Extraction {
             if text.is_empty() {
                 continue;
             }
-            for (label, value) in entry.unmodelled() {
-                // Recursion settings mean nothing in a book that does not scan
-                // its own entries.
-                if label.contains("recursion") && !recursive {
-                    self.drop(&entry.at, "recursion setting in a book without recursion", &value);
-                } else {
-                    self.count(Fate::Residue, value.len());
-                    self.leave(&entry.at, format!("entry setting: {label}"), &value);
-                }
+            // It runs a quick reply that is not part of the card.
+            if let Some(id) = entry.raw(&["automation_id", "automationId"]) {
+                self.count(Fate::Residue, id.to_string().len());
+                self.leave(&entry.at, "starts a quick reply that is not in the card", &id.to_string());
             }
             // Other entries can still ask for one that is switched off, so
             // it stays, under a condition only they can meet.
@@ -393,7 +445,7 @@ impl Extraction {
             }
             let when = if marked("activate") {
                 lit(true)
-            } else if off { Expr::Op("included", vec![lit(name.clone())]) } else { self.activation(entry, &name) };
+            } else if off { Expr::Op("included", vec![lit(name.clone())]) } else { self.activation(entry, &name, &sources) };
             let when = and(when, guard);
             let phase = if special {
                 json!(name.split([']', ' ']).next().map(|mark| mark.trim_start_matches(['[', '@'])))
@@ -405,8 +457,10 @@ impl Extraction {
                 "slot": "world", "phase": phase, "only": only, "position": entry.number(&["position"]).map_or_else(|| json!(entry.string(&["position"])), |n| json!(n)),
                 "depth": entry.number(&["depth"]), "order": entry.number(&["insertion_order", "order"]),
                 "group": entry.string(&["group"]), "weight": entry.string(&["group"]).and(entry.number(&["group_weight", "groupWeight"])),
+                "group_scoring": entry.raw(&["use_group_scoring", "useGroupScoring"]), "group_override": entry.raw(&["group_override", "groupOverride"]),
+                "ignore_budget": entry.raw(&["ignore_budget", "ignoreBudget"]), "role": entry.raw(&["role"]), "outlet": entry.string(&["outlet_name", "outletName"]),
             });
-            self.text(&from, &name, text, &when, place);
+            self.text(&from, &name, text, &when, said(place));
         }
         // An included entry has to exist somewhere in the card.
         let missing: Vec<_> = self.rules[first_rule..]
@@ -423,14 +477,35 @@ impl Extraction {
 
     /// When the host would send this entry. Timers it keeps by itself come
     /// out as state of their own.
-    fn activation(&mut self, entry: &Entry, name: &str) -> Expr {
+    fn activation(&mut self, entry: &Entry, name: &str, sources: &[Source]) -> Expr {
         let words = |list: Vec<String>| lit(Value::Array(list.into_iter().map(Value::from).collect()));
-        let options = json!({
+        let mut options = json!({
             "depth": entry.number(&["scan_depth", "scanDepth"]),
             "case_sensitive": entry.flag(&["case_sensitive", "caseSensitive"]),
             "whole_words": entry.flag(&["match_whole_words", "matchWholeWords"]),
         });
-        let mentions = |how: &'static str, list: Vec<String>| Expr::Op(how, vec![words(list), lit(options.clone())]);
+        // An entry the host has sent is searched like a message. Which ones
+        // can matter is settled here, so the chain is no longer hidden.
+        if entry.flag(&["exclude_recursion", "excludeRecursion"]) != Some(true) {
+            let keys = [entry.words(&["keys", "key"]), entry.words(&["secondary_keys", "keysecondary"])].concat();
+            let from: Vec<&str> = sources.iter().filter(|source| source.at != entry.at && keys.iter().any(|key| source.holds(key))).map(|source| source.at.as_str()).collect();
+            if !from.is_empty() {
+                options["also_in"] = json!(from);
+            }
+            if let Some(level) = entry.raw(&["delay_until_recursion", "delayUntilRecursion"]) {
+                options["only_after"] = level.clone();
+            }
+        }
+        for (name, names) in [
+            ("in_persona", ["match_persona_description", "matchPersonaDescription"]), ("in_character", ["match_character_description", "matchCharacterDescription"]),
+            ("in_personality", ["match_character_personality", "matchCharacterPersonality"]), ("in_depth_prompt", ["match_character_depth_prompt", "matchCharacterDepthPrompt"]),
+            ("in_scenario", ["match_scenario", "matchScenario"]), ("in_notes", ["match_creator_notes", "matchCreatorNotes"]),
+        ] {
+            if entry.flag(&names) == Some(true) {
+                options[name] = json!(true);
+            }
+        }
+        let mentions = |how: &'static str, list: Vec<String>| Expr::Op(how, vec![words(list), lit(said(options.clone()))]);
         let mut when = if entry.flag(&["constant"]) == Some(true) {
             lit(true)
         } else {
@@ -451,6 +526,12 @@ impl Extraction {
         };
         if when.is_false() {
             return Expr::Op("included", vec![lit(name)]);
+        }
+        if let Some(kinds) = entry.raw(&["triggers"]) {
+            when = and(when, Expr::Op("generation-is", vec![lit(kinds.clone())]));
+        }
+        if let Some(who) = entry.raw(&["characterFilter", "character_filter"]) {
+            when = and(when, Expr::Op("character-is", vec![lit(who.clone())]));
         }
         let turn = || Expr::Op("message-count", vec![]);
         if let Some(delay) = entry.number(&["delay"]).filter(|n| *n > 0) {
@@ -494,12 +575,65 @@ impl Extraction {
         }
     }
 
+    /// Texts at one place run as one program, in order, so a name one of
+    /// them declares is put into those after it and disappears.
+    fn share(&mut self) {
+        let names = std::mem::take(&mut self.names);
+        let declared: BTreeSet<String> = names.iter().filter_map(|rule| if let Effect::Set { path, .. } = &rule.effect { Some(path.clone()) } else { None }).collect();
+        let spot = |rule: &Rule| {
+            let number = |key: &str| rule.place.get(key).and_then(Value::as_i64).unwrap_or_default();
+            (format!("{:?}{:?}{:?}", rule.place.get("slot"), rule.place.get("position"), rule.place.get("depth")), number("order"))
+        };
+        let mut units: Vec<((String, i64), String)> = Vec::new();
+        for rule in self.rules.iter().chain(&names) {
+            let unit = (spot(rule), rule.from.clone());
+            if !units.contains(&unit) {
+                units.push(unit);
+            }
+        }
+        units.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let mut now: BTreeMap<String, Expr> = BTreeMap::new();
+        let mut here = String::new();
+        let mut missing = BTreeSet::new();
+        for ((place, order), from) in units {
+            if place != here {
+                here = place.clone();
+                now.clear();
+            }
+            let mut put = |expr: &Expr| {
+                let mut out = expr.clone();
+                unshare(&mut out, &now, false, &mut |name| if !declared.contains(name) { missing.insert((from.clone(), name.to_string())); });
+                reduce::fold_all(&out)
+            };
+            for rule in self.rules.iter_mut().filter(|rule| rule.from == from) {
+                rule.when = put(&rule.when);
+                match &mut rule.effect {
+                    Effect::Print(value) | Effect::Set { to: value, .. } => *value = put(value),
+                    Effect::Tell { with, .. } => with.iter_mut().for_each(|value| *value = put(value)),
+                    _ => {}
+                }
+            }
+            let mut next = now.clone();
+            for rule in names.iter().filter(|rule| rule.from == from && spot(rule) == (place.clone(), order)) {
+                let Effect::Set { path, to } = &rule.effect else { continue };
+                let old = now.get(path).cloned().unwrap_or(Expr::Undefined);
+                next.insert(path.clone(), op("if", vec![put(&rule.when), put(to), old]));
+            }
+            now = next;
+        }
+        for (from, name) in missing {
+            self.leave(&from, "name nothing in the card declares", name.trim_start_matches(template::SHARED));
+        }
+    }
+
     /// Ties every variable to the rules that read and write it.
     fn connect(&mut self) {
         // MVU keeps `[value, note]`, so scripts read the value as `x[0]`.
         let pairs: BTreeSet<String> = self.state.iter().filter(|state| state.note.is_some()).map(|state| state.path.clone()).collect();
         let mut states: BTreeMap<String, State> = BTreeMap::new();
-        for state in std::mem::take(&mut self.state) {
+        for mut state in std::mem::take(&mut self.state) {
+            state.read_by.clear();
+            state.written_by.clear();
             states.entry(state.path.clone()).or_insert(state);
         }
         for rule in &mut self.rules {
@@ -515,6 +649,11 @@ impl Extraction {
             if let Effect::Print(value) | Effect::Set { to: value, .. } = &mut rule.effect {
                 unpair(value, &pairs);
                 value.walk(&mut |part| if let Expr::Var(path) = part { reads.insert(path.clone()); });
+            }
+            if let Effect::Set { path, .. } = &mut rule.effect
+                && let Some(whole) = path.strip_suffix(".0").filter(|whole| pairs.contains(*whole))
+            {
+                *path = whole.to_string();
             }
             for path in reads {
                 // Reading a branch of the tree reads every value under it.
@@ -545,6 +684,29 @@ impl Extraction {
     }
 }
 
+/// Asking for the type of a name nobody declared is allowed; using it is not.
+fn unshare(expr: &mut Expr, now: &BTreeMap<String, Expr>, asked: bool, missing: &mut impl FnMut(&str)) {
+    match expr {
+        Expr::Var(path) if path.starts_with(template::SHARED) => {
+            let mut keys = path[template::SHARED.len()..].split('.');
+            let name = format!("{}{}", template::SHARED, keys.next().unwrap_or_default());
+            if !asked && !now.contains_key(&name) {
+                missing(&name);
+            }
+            let start = now.get(&name).cloned().unwrap_or(Expr::Undefined);
+            *expr = keys.fold(start, |value, key| match value {
+                Expr::Var(path) => Expr::Var(format!("{path}.{key}")),
+                value => op("get", vec![value, lit(key)]),
+            });
+        }
+        Expr::Op(name, args) => {
+            let asked = asked || *name == "typeof";
+            args.iter_mut().for_each(|arg| unshare(arg, now, asked, missing));
+        }
+        _ => {}
+    }
+}
+
 fn unpair(expr: &mut Expr, pairs: &BTreeSet<String>) {
     match expr {
         Expr::Var(path) => {
@@ -554,6 +716,49 @@ fn unpair(expr: &mut Expr, pairs: &BTreeSet<String>) {
         }
         Expr::Op(_, args) => args.iter_mut().for_each(|arg| unpair(arg, pairs)),
         _ => {}
+    }
+}
+
+/// Only the settings that say something.
+fn said(mut place: Value) -> Value {
+    if let Some(map) = place.as_object_mut() {
+        map.retain(|_, value| !value.is_null());
+    }
+    place
+}
+
+/// An entry other entries can be found in.
+struct Source {
+    at: String,
+    text: String,
+    lower: String,
+    /// It prints something only known during play, which may hold any key.
+    open: bool,
+}
+
+impl Source {
+    fn of(entry: &Entry) -> Option<Self> {
+        if entry.flag(&["prevent_recursion", "preventRecursion"]) == Some(true) || entry.text().is_empty() {
+            return None;
+        }
+        let steps = lower(entry.text()).steps;
+        let open = steps.iter().any(|step| matches!(step.act, Act::Print(_) | Act::Include(_)));
+        let text: String = steps.iter().filter_map(|step| if let Act::Show(text) = &step.act { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("\n");
+        Some(Self { at: entry.at.clone(), lower: text.to_lowercase(), text, open })
+    }
+
+    /// May be wrong only by saying yes: case and word limits are checked by
+    /// whoever plays the rule.
+    fn holds(&self, key: &str) -> bool {
+        if self.open {
+            return true;
+        }
+        match key.strip_prefix('/').and_then(|rest| rest.rsplit_once('/')) {
+            Some((pattern, flags)) if flags.chars().all(|c| c.is_ascii_lowercase()) => {
+                regex::RegexBuilder::new(pattern).case_insensitive(flags.contains('i')).build().map_or(true, |pattern| pattern.is_match(&self.text))
+            }
+            _ => self.lower.contains(&key.to_lowercase()),
+        }
     }
 }
 

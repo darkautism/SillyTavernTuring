@@ -97,27 +97,16 @@ impl<'v> Entry<'v> {
         self.get(names).and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
     }
 
-    /// Settings that are on, change when or how the entry is sent, and that
-    /// nothing here models yet.
-    pub fn unmodelled(&self) -> Vec<(&'static str, String)> {
-        const NAMES: &[(&str, &[&str])] = &[
-            ("exclude recursion", &["exclude_recursion", "excludeRecursion"]),
-            ("prevent recursion", &["prevent_recursion", "preventRecursion"]),
-            ("delay until recursion", &["delay_until_recursion", "delayUntilRecursion"]),
-            ("group scoring", &["use_group_scoring", "useGroupScoring"]),
-            ("triggers", &["triggers"]),
-            ("character filter", &["characterFilter", "character_filter"]),
-            ("automation", &["automation_id", "automationId"]),
-        ];
-        let set = |value: &Value| match value {
-            Value::Null => false,
+    /// A setting as it stands, when it says anything.
+    pub fn raw(&self, names: &[&str]) -> Option<&'v Value> {
+        self.get(names).filter(|value| match value {
             Value::Bool(on) => *on,
             Value::Number(n) => n.as_f64() != Some(0.0),
             Value::String(text) => !text.is_empty(),
             Value::Array(items) => !items.is_empty(),
             Value::Object(map) => map.values().any(|value| value.as_array().is_some_and(|items| !items.is_empty())),
-        };
-        NAMES.iter().filter_map(|(label, names)| self.get(names).filter(|value| set(value)).map(|value| (*label, value.to_string()))).collect()
+            Value::Null => false,
+        })
     }
 
     pub fn words(&self, names: &[&str]) -> Vec<String> {

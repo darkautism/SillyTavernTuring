@@ -50,10 +50,16 @@ pub struct Lowered {
     pub spans: Vec<(Range<usize>, Fate)>,
     /// Parts that were not understood, with the reason.
     pub left: Vec<(Range<usize>, String)>,
+    /// Names the text declares and leaves behind for texts after it in the
+    /// same message: they all run as one program.
+    pub names: Vec<(String, Expr)>,
 }
 
 pub(crate) type Fail<T> = Result<T, String>;
 pub(crate) type Env = BTreeMap<String, Expr>;
+
+/// Where names shared between the texts of one message are kept.
+pub const SHARED: &str = "$shared.";
 
 const LOOP_LIMIT: usize = 1000;
 /// Prefix of the names under which writes to state are remembered.
@@ -66,7 +72,13 @@ enum Piece {
 }
 
 pub fn lower(text: &str) -> Lowered {
-    let mut run = Run { text, parts: Vec::new(), steps: Vec::new(), left: Vec::new(), dead: Vec::new(), seen: Vec::new() };
+    lower_with(text, false)
+}
+
+/// `scripted`: a script beside the text may define macros, so an unknown one
+/// is not certain to stay as it is written.
+pub fn lower_with(text: &str, scripted: bool) -> Lowered {
+    let mut run = Run { text, scripted, parts: Vec::new(), steps: Vec::new(), left: Vec::new(), dead: Vec::new(), seen: Vec::new(), names: Vec::new() };
     let pieces = split(text);
     let has_code = pieces.iter().any(|piece| matches!(piece, Piece::Code { .. }));
     if has_code {
@@ -106,7 +118,7 @@ pub fn lower(text: &str) -> Lowered {
     for step in &mut run.steps {
         step.guard = reduce::condition(&step.guard);
     }
-    Lowered { steps: run.steps, spans, left: run.left }
+    Lowered { steps: run.steps, spans, left: run.left, names: run.names }
 }
 
 fn overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
@@ -146,11 +158,13 @@ fn split(text: &str) -> Vec<Piece> {
 
 pub(crate) struct Run<'t> {
     pub(crate) text: &'t str,
+    pub(crate) scripted: bool,
     /// Generated program range → template range.
     parts: Vec<(Range<usize>, Range<usize>)>,
     pub(crate) steps: Vec<Step>,
     pub(crate) left: Vec<(Range<usize>, String)>,
     dead: Vec<Range<usize>>,
+    names: Vec<(String, Expr)>,
     pub(crate) seen: Vec<(Range<usize>, Fate)>,
 }
 
@@ -191,7 +205,9 @@ impl Run<'_> {
             self.left.push((0..self.text.len(), "the template is not valid JavaScript".into()));
             return;
         };
-        self.block(&body.statements, &lit(true), &mut Env::new());
+        let mut env = Env::new();
+        self.block(&body.statements, &lit(true), &mut env);
+        self.names = env.into_iter().filter(|(name, _)| !name.starts_with(STATE)).collect();
     }
 
     fn origin(&self, span: Span) -> Range<usize> {
@@ -226,7 +242,22 @@ impl Run<'_> {
         match statement {
             Statement::EmptyStatement(_) => Ok(()),
             Statement::BlockStatement(block) => {
+                // `let` and `const` end with their block; `var` does not.
+                let own: Vec<String> = block.body.iter().filter_map(|line| match line {
+                    Statement::VariableDeclaration(line) if line.kind != VariableDeclarationKind::Var => Some(&line.declarations),
+                    _ => None,
+                }).flatten().filter_map(|item| match &item.id {
+                    BindingPattern::BindingIdentifier(name) => Some(name.name.to_string()),
+                    _ => None,
+                }).collect();
+                let outer: Vec<_> = own.into_iter().map(|name| (env.remove(&name), name)).collect();
                 self.block(&block.body, guard, env);
+                for (value, name) in outer {
+                    match value {
+                        Some(value) => env.insert(name, value),
+                        None => env.remove(&name),
+                    };
+                }
                 Ok(())
             }
             Statement::VariableDeclaration(declaration) => {
@@ -300,11 +331,17 @@ impl Run<'_> {
         let mut else_env = env.clone();
         yes(self, &and(guard.clone(), test.clone()), &mut then_env);
         no(self, &and(guard.clone(), not(test.clone())), &mut else_env);
-        // A name both sides still know is chosen by the condition; one that
-        // either side lost, or declared for itself, is unknown afterwards.
+        // A name only one side sets keeps, on the other, what a text before
+        // this one gave it. One that was known and got lost stays unknown.
         let mut merged = Env::new();
         for name in then_env.keys().chain(else_env.keys()) {
-            let before = |side: &Env| side.get(name).cloned().or_else(|| name.strip_prefix(STATE).map(|path| Expr::Var(path.into())));
+            let before = |side: &Env| {
+                side.get(name).cloned().or_else(|| match name.strip_prefix(STATE) {
+                    Some(path) => Some(Expr::Var(path.into())),
+                    None if env.contains_key(name) => None,
+                    None => Some(Expr::Var(format!("{SHARED}{name}"))),
+                })
+            };
             if let (Some(a), Some(b)) = (before(&then_env), before(&else_env)) {
                 merged.insert(name.clone(), op("if", vec![test.clone(), a, b]));
             }
@@ -561,7 +598,11 @@ impl Run<'_> {
                 | "userLoreBook" | "chatLoreBook" | "lastUserMessage" | "lastCharMessage" | "lastMessage" | "lastUserMessageId" | "lastCharMessageId"
                 | "lastMessageId" | "model" | "generateType" | "generateBuffer" | "runType" | "runID" | "is_user" | "is_system" | "is_last" | "message_id"
                 | "swipe_id" | "name" | "world_info" => Expr::Op("host", vec![lit(id.name.as_str())]),
-                name => read(env, &format!("$define.{name}")).ok().filter(|value| !matches!(value, Expr::Var(_))).ok_or_else(|| format!("unknown name {name}"))?,
+                name => match read(env, &format!("$define.{name}"))? {
+                    // Declared by a text before this one, or by nobody.
+                    Expr::Var(_) => Expr::Var(format!("{SHARED}{name}")),
+                    value => value,
+                },
             },
             Expression::StaticMemberExpression(member) => member_of(value(&member.object)?, lit(member.property.name.as_str()), env)?,
             Expression::ComputedMemberExpression(member) => member_of(value(&member.object)?, value(&member.expression)?, env)?,
@@ -783,12 +824,16 @@ pub(crate) fn patch(changes: &[Value], under: &str, now: &dyn Fn(&str) -> Fail<E
 
 /// One line of JavaScript as a condition.
 pub fn condition(line: &str) -> Fail<Expr> {
+    condition_with(line, &Env::new())
+}
+
+pub(crate) fn condition_with(line: &str, env: &Env) -> Fail<Expr> {
     let memory = Allocator::default();
     let source = format!("({line}\n)");
     let parsed = Parser::new(&memory, &source, SourceType::cjs()).parse();
-    let run = Run { text: line, parts: Vec::new(), steps: Vec::new(), left: Vec::new(), dead: Vec::new(), seen: Vec::new() };
+    let run = Run { text: line, scripted: false, parts: Vec::new(), steps: Vec::new(), left: Vec::new(), dead: Vec::new(), seen: Vec::new(), names: Vec::new() };
     match parsed.program.body.first() {
-        Some(Statement::ExpressionStatement(body)) if parsed.diagnostics.is_empty() => run.value(&body.expression, &Env::new()),
+        Some(Statement::ExpressionStatement(body)) if parsed.diagnostics.is_empty() => run.value(&body.expression, env),
         _ => Err("the condition is not valid JavaScript".into()),
     }
 }
