@@ -8,6 +8,7 @@ pub mod extract;
 pub mod initvar;
 mod macros;
 pub mod mvu;
+pub mod reduce;
 pub mod template;
 
 pub use extract::{Extraction, extract};

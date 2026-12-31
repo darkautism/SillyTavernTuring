@@ -14,7 +14,10 @@ use oxc_span::{GetSpan, SourceType, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator};
 use serde_json::Value;
 
-use crate::expr::{Expr, and, lit, not, op, truthy};
+use crate::{
+    expr::{Expr, and, lit, not, op, truthy},
+    reduce,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
@@ -99,6 +102,9 @@ pub fn lower(text: &str) -> Lowered {
                 }
             }
         }
+    }
+    for step in &mut run.steps {
+        step.guard = reduce::condition(&step.guard);
     }
     Lowered { steps: run.steps, spans, left: run.left }
 }

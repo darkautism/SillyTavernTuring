@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     card::{self, Entry},
     expr::{Expr, and, lit, not, op},
-    initvar, mvu,
+    initvar, mvu, reduce,
     template::{self, Act, Fate, Step, lower},
 };
 
@@ -196,8 +196,13 @@ impl Extraction {
             self.leave(from, reason, &text[range]);
         }
         for Step { guard, act } in lowered.steps {
-            let when = and(when.clone(), guard);
+            let when = reduce::condition(&and(when.clone(), guard));
             if when.is_false() {
+                if let Act::Show(text) = act {
+                    self.ledger.data -= text.len();
+                    self.ledger.eliminated += text.len();
+                    self.eliminated.push(Residue { from: from.into(), reason: "its condition can never hold".into(), text });
+                }
                 continue;
             }
             let effect = match act {
@@ -512,6 +517,16 @@ impl Extraction {
                 value.walk(&mut |part| if let Expr::Var(path) = part { reads.insert(path.clone()); });
             }
             for path in reads {
+                // Reading a branch of the tree reads every value under it.
+                let under = format!("{path}.");
+                let mut inside = false;
+                for state in states.values_mut().filter(|state| path.is_empty() || state.path.starts_with(&under)) {
+                    state.read_by.insert(rule.from.clone());
+                    inside = true;
+                }
+                if inside && !states.contains_key(&path) {
+                    continue;
+                }
                 states.entry(path.clone()).or_insert_with(|| State { path, ..State::default() }).read_by.insert(rule.from.clone());
             }
             match &rule.effect {
