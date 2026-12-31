@@ -1,0 +1,844 @@
+macro	lastMessage	{{lastMessage}}
+macro	lastMessageId	{{lastMessageId}}
+macro	lastUserMessage	{{lastUserMessage}}
+macro	lastCharMessage	{{lastCharMessage}}
+macro	firstIncludedMessageId	{{firstIncludedMessageId}}
+macro	firstDisplayedMessageId	{{firstDisplayedMessageId}}
+macro	lastSwipeId	{{lastSwipeId}}
+macro	currentSwipeId	{{currentSwipeId}}
+macro	allChatRange	{{allChatRange}}
+macro	space	{{space::3}}
+macro	newline	{{newline::2}}
+macro	noop	{{noop}}
+macro	trim	a {{trim}} b
+macro	if	{{if .seen}}yes{{else}}no{{/if}}
+macro	else	{{if !{{getvar::a}}}}x{{else}}y{{/if}}
+macro	input	{{input}}
+macro	maxPrompt	{{maxPrompt}}
+macro	maxContext	{{maxContext}}
+macro	maxResponse	{{maxResponse}}
+macro	reverse	{{reverse::abc}}
+macro	//	{{// note}}
+macro	roll	{{roll::2d6}}
+macro	random	{{random::a::b}}
+macro	pick	{{pick::a::b}}
+macro	banned	{{banned::word}}
+macro	outlet	{{outlet::cot}}
+macro	user	{{user}}
+macro	char	{{char}}
+macro	group	{{group}}
+macro	groupNotMuted	{{groupNotMuted}}
+macro	notChar	{{notChar}}
+macro	charPrompt	{{charPrompt}}
+macro	charInstruction	{{charInstruction}}
+macro	charDescription	{{charDescription}}
+macro	charPersonality	{{charPersonality}}
+macro	charScenario	{{charScenario}}
+macro	persona	{{persona}}
+macro	mesExamplesRaw	{{mesExamplesRaw}}
+macro	mesExamples	{{mesExamples}}
+macro	charDepthPrompt	{{charDepthPrompt}}
+macro	charCreatorNotes	{{charCreatorNotes}}
+macro	charFirstMessage	{{charFirstMessage}}
+macro	charVersion	{{charVersion}}
+macro	model	{{model}}
+macro	original	{{original}}
+macro	isMobile	{{isMobile}}
+macro	systemPrompt	{{systemPrompt}}
+macro	lastGenerationType	{{lastGenerationType}}
+macro	hasExtension	{{hasExtension::regex}}
+macro	time	{{time}}
+macro	date	{{date}}
+macro	weekday	{{weekday}}
+macro	isotime	{{isotime}}
+macro	isodate	{{isodate}}
+macro	datetimeformat	{{datetimeformat::YYYY}}
+macro	idleDuration	{{idleDuration}}
+macro	timeDiff	{{timeDiff::a::b}}
+macro	setvar	{{setvar::a::1}}
+macro	addvar	{{addvar::a::1}}
+macro	incvar	{{incvar::a}}
+macro	decvar	{{decvar::a}}
+macro	getvar	{{getvar::a}}
+macro	hasvar	{{hasvar::a}}
+macro	deletevar	{{deletevar::a}}
+macro	setvarkey	{{setvarkey::a::k::1}}
+macro	getvarkey	{{getvarkey::a::k}}
+macro	setglobalvar	{{setglobalvar::a::1}}
+macro	addglobalvar	{{addglobalvar::a::1}}
+macro	incglobalvar	{{incglobalvar::a}}
+macro	decglobalvar	{{decglobalvar::a}}
+macro	getglobalvar	{{getglobalvar::a}}
+macro	hasglobalvar	{{hasglobalvar::a}}
+macro	deleteglobalvar	{{deleteglobalvar::a}}
+macro	setglobalvarkey	{{setglobalvarkey::a::k::1}}
+macro	getglobalvarkey	{{getglobalvarkey::a::k}}
+macro	maxPromptTokens	{{maxPromptTokens}}
+macro	maxContextTokens	{{maxContextTokens}}
+macro	maxResponseTokens	{{maxResponseTokens}}
+macro	comment	{{comment::note}}
+macro	charIfNotGroup	{{charIfNotGroup}}
+macro	description	{{description}}
+macro	personality	{{personality}}
+macro	scenario	{{scenario}}
+macro	creatorNotes	{{creatorNotes}}
+macro	greeting	{{greeting}}
+macro	version	{{version}}
+macro	char_version	{{char_version}}
+macro	idle_duration	{{idle_duration}}
+macro	varexists	{{varexists::a}}
+macro	flushvar	{{flushvar::a}}
+macro	setvarindex	{{setvarindex::a::k::1}}
+macro	getvarindex	{{getvarindex::a::k}}
+macro	globalvarexists	{{globalvarexists::a}}
+macro	flushglobalvar	{{flushglobalvar::a}}
+macro	setglobalvarindex	{{setglobalvarindex::a::k::1}}
+macro	getglobalvarindex	{{getglobalvarindex::a::k}}
+macro-shorthand	.name	{{.a}}
+macro-shorthand	$name	{{$a}}
+macro-shorthand	++	{{.a++}}
+macro-shorthand	--	{{.a--}}
+macro-shorthand	=	{{.a = 2}}
+macro-shorthand	+=	{{.a += 2}}
+macro-shorthand	-=	{{.a -= 2}}
+macro-shorthand	||	{{.a || 2}}
+macro-shorthand	??	{{.a ?? 2}}
+macro-shorthand	||=	{{.a ||= 2}}
+macro-shorthand	??=	{{.a ??= 2}}
+macro-shorthand	==	{{.a == 2}}
+macro-shorthand	!=	{{.a != 2}}
+macro-shorthand	>	{{.a > 2}}
+macro-shorthand	>=	{{.a >= 2}}
+macro-shorthand	<	{{.a < 2}}
+macro-shorthand	<=	{{.a <= 2}}
+helper-macro	get_message_variable	{{get_message_variable::stat_data.a}}
+helper-macro	get_chat_variable	{{get_chat_variable::stat_data.a}}
+helper-macro	get_character_variable	{{get_character_variable::stat_data.a}}
+helper-macro	get_preset_variable	{{get_preset_variable::stat_data.a}}
+helper-macro	get_global_variable	{{get_global_variable::stat_data.a}}
+helper-macro	format_message_variable	{{format_message_variable::stat_data.a}}
+helper-macro	format_message_variable_quoted	{{format_message_variable_quoted::stat_data.a}}
+helper-macro	format_chat_variable	{{format_chat_variable::stat_data.a}}
+helper-macro	format_chat_variable_quoted	{{format_chat_variable_quoted::stat_data.a}}
+helper-macro	format_character_variable	{{format_character_variable::stat_data.a}}
+helper-macro	format_character_variable_quoted	{{format_character_variable_quoted::stat_data.a}}
+helper-macro	format_preset_variable	{{format_preset_variable::stat_data.a}}
+helper-macro	format_preset_variable_quoted	{{format_preset_variable_quoted::stat_data.a}}
+helper-macro	format_global_variable	{{format_global_variable::stat_data.a}}
+helper-macro	format_global_variable_quoted	{{format_global_variable_quoted::stat_data.a}}
+ejs-function	getCharaData	<%- getCharaData("a") %>
+ejs-function	getCharData	<%- getCharData("a") %>
+ejs-function	getWorldInfoData	<%- getWorldInfoData("a") %>
+ejs-function	getQuickReplyData	<%- getQuickReplyData("a") %>
+ejs-function	getWorldInfoActivatedData	<%- getWorldInfoActivatedData("a") %>
+ejs-function	getEnabledWorldInfoEntries	<%- getEnabledWorldInfoEntries("a") %>
+ejs-function	selectActivatedEntries	
+ejs-function	activewi	<% await activewi("other") %>
+ejs-function	activateWorldInfo	<% await activateWorldInfo("other") %>
+ejs-function	getChatMessage	<%- getChatMessage("a") %>
+ejs-function	getChatMessages	<%- getChatMessages("a") %>
+ejs-function	activateRegex	<% activateRegex("x") %>
+ejs-function	getPromptsInjected	<%- getPromptsInjected("a") %>
+ejs-function	activateWorldInfoByKeywords	<% await activateWorldInfoByKeywords("a") %>
+ejs-function	getEnabledLoreBooks	<%- getEnabledLoreBooks("a") %>
+ejs-function	hasPromptsInjected	<%- hasPromptsInjected("a") %>
+ejs-function	matchChatMessages	<%- matchChatMessages("a") %>
+ejs-function	jsonPatch	
+ejs-function	parseJSON	<%= parseJSON("[1]").length %>
+ejs-function	setVariableSchema	<% setVariableSchema({a:1}) %>
+ejs-function	execute	
+ejs-function	userName	<%= userName %>
+ejs-function	assistantName	<%= assistantName %>
+ejs-function	charName	<%= charName %>
+ejs-function	characterId	<%= characterId %>
+ejs-function	userAvatar	<%= userAvatar %>
+ejs-function	groupId	<%= groupId %>
+ejs-function	charLoreBook	<%= charLoreBook %>
+ejs-function	userLoreBook	<%= userLoreBook %>
+ejs-function	chatLoreBook	<%= chatLoreBook %>
+ejs-function	getwi	<%- await getwi("other") %>
+ejs-function	getWorldInfo	<%- await getWorldInfo("other") %>
+ejs-function	getchr	<%- getchr("a") %>
+ejs-function	getchar	<%- getchar("a") %>
+ejs-function	getChara	<%- getChara("a") %>
+ejs-function	getprp	<%- getprp("a") %>
+ejs-function	getpreset	<%- getpreset("a") %>
+ejs-function	getPresetPrompt	<%- getPresetPrompt("a") %>
+ejs-function	define	<% define("a", 1) %><%= a %>
+ejs-function	setvar	<% setvar("a", 1) %>
+ejs-function	setLocalVar	<% setLocalVar("a", 1) %>
+ejs-function	setGlobalVar	<% setGlobalVar("a", 1) %>
+ejs-function	setMessageVar	<% setMessageVar("a", 1) %>
+ejs-function	getvar	<%- getvar("a") %>
+ejs-function	getLocalVar	<%- getLocalVar("a") %>
+ejs-function	getGlobalVar	<%- getGlobalVar("a") %>
+ejs-function	getMessageVar	<%- getMessageVar("a") %>
+ejs-function	incvar	<% incvar("a", 2) %>
+ejs-function	incLocalVar	<% incLocalVar("a", 2) %>
+ejs-function	incGlobalVar	<% incGlobalVar("a", 2) %>
+ejs-function	incMessageVar	<% incMessageVar("a", 2) %>
+ejs-function	decvar	<% decvar("a", 2) %>
+ejs-function	decLocalVar	<% decLocalVar("a", 2) %>
+ejs-function	decGlobalVar	<% decGlobalVar("a", 2) %>
+ejs-function	decMessageVar	<% decMessageVar("a", 2) %>
+ejs-function	patchVariables	<% patchVariables([{op:"replace",path:"/a",value:1}]) %>
+ejs-function	applyVarYamlAnnotate	
+ejs-function	getqr	<%- getqr("a") %>
+ejs-function	getQuickReply	<%- getQuickReply("a") %>
+ejs-function	evalTemplate	
+ejs-function	findVariables	<%- findVariables("a") %>
+ejs-function	delvar	<% delvar("a") %>
+ejs-function	delLocalVar	<% delLocalVar("a") %>
+ejs-function	delGlobalVar	<% delGlobalVar("a") %>
+ejs-function	delMessageVar	<% delMessageVar("a") %>
+ejs-function	insvar	<% insvar("a", "x") %>
+ejs-function	insertLocalVar	<% insertLocalVar("a", "x") %>
+ejs-function	insertGlobalVar	<% insertGlobalVar("a", "x") %>
+ejs-function	insertMessageVar	<% insertMessageVar("a", "x") %>
+ejs-function	injectPrompt	<% injectPrompt("cot", "x") %>
+ejs-function	faker	
+ejs-function	console	<% console.log("x") %>
+ejs-function	toastr	<% toastr.info("x") %>
+ejs-syntax	<%=	<%= getvar("a") %>
+ejs-syntax	<%-	<%- getvar("a") %>
+ejs-syntax	<%_ _%>	<%_ if (getvar("a")) { _%>x<%_ } _%>
+ejs-syntax	<%#	<%# note %>
+ejs-syntax	if	<% if (getvar("a") > 1) { %>x<% } else if (getvar("b")) { %>y<% } else { %>z<% } %>
+ejs-syntax	switch	<% switch (getvar("a")) { case 1: %>x<% break; default: %>y<% } %>
+ejs-syntax	?:	<%= getvar("a") ? 1 : 2 %>
+ejs-syntax	&& ||	<%= getvar("a") && 1 || 2 %>
+ejs-syntax	??	<%= getvar("a") ?? 2 %>
+ejs-syntax	?.	<%= variables.a?.b %>
+ejs-syntax	let const var	<% let x = 1; const y = 2; var z = x + y; %><%= z %>
+ejs-syntax	assignment	<% let x = 1; if (getvar("a")) x += 2; %><%= x %>
+ejs-syntax	++	<% let x = 1; x++; %><%= x %>
+ejs-syntax	`${}`	<%= `hp ${getvar("a")}` %>
+ejs-syntax	arithmetic	<%= (getvar("a") + 1) * 2 % 3 - 4 / 5 %>
+ejs-syntax	comparison	<%= getvar("a") == 1 || getvar("a") !== "x" || getvar("a") <= 3 %>
+ejs-syntax	typeof	<%= typeof getvar("a") %>
+ejs-syntax	variables.x	<%= variables.stat_data.hp %>
+ejs-syntax	defaults	<%= getvar("a", {defaults: 3}) %>
+ejs-syntax	list literal	<%= ["a","b"].includes(getvar("a")) %>
+ejs-syntax	for of list	<% for (const x of ["a","b"]) { %>[<%= x %>]<% } %>
+ejs-syntax	for of state	
+ejs-syntax	for counted	
+ejs-syntax	for in	
+ejs-syntax	while	
+ejs-syntax	forEach map filter	
+ejs-syntax	arrow function	
+ejs-syntax	function	
+ejs-syntax	return	
+ejs-syntax	try catch	
+ejs-syntax	destructuring	
+ejs-syntax	object built in play	
+ejs-syntax	regex literal	
+ejs-syntax	computed path	
+ejs-syntax	write into object	
+ejs-syntax	new Date	
+ejs-syntax	await	<%- await getvar("a") %>
+js-library	Math.floor	<%= Math.floor(getvar("a") / 2) %>
+js-library	Math.ceil	<%= Math.ceil(getvar("a") / 2) %>
+js-library	Math.round	<%= Math.round(getvar("a") / 2) %>
+js-library	Math.abs	<%= Math.abs(getvar("a")) %>
+js-library	Math.min	<%= Math.min(getvar("a"), 3) %>
+js-library	Math.max	<%= Math.max(getvar("a"), 3) %>
+js-library	Math.random	<%= Math.random() < 0.5 ? 1 : 2 %>
+js-library	Number	<%= Number(getvar("a")) %>
+js-library	String	<%= String(getvar("a")) %>
+js-library	Boolean	<%= Boolean(getvar("a")) %>
+js-library	parseInt	<%= parseInt(getvar("a"), 10) %>
+js-library	parseFloat	<%= parseFloat(getvar("a")) %>
+js-library	.includes	<%= String(getvar("a")).includes("x") %>
+js-library	.startsWith	<%= String(getvar("a")).startsWith("x") %>
+js-library	.endsWith	<%= String(getvar("a")).endsWith("x") %>
+js-library	.toLowerCase	<%= String(getvar("a")).toLowerCase() %>
+js-library	.toUpperCase	<%= String(getvar("a")).toUpperCase() %>
+js-library	.trim	<%= String(getvar("a")).trim() %>
+js-library	.split	<%= String(getvar("a")).split("/")[0] %>
+js-library	.join	<%= ["a","b"].join("-") %>
+js-library	.slice	<%= String(getvar("a")).slice(0, 2) %>
+js-library	.indexOf	<%= String(getvar("a")).indexOf("b") %>
+js-library	.toFixed	
+js-library	.replaceAll	<%= String(getvar("a")).replaceAll("a", "b") %>
+js-library	.repeat	<%= "ab".repeat(2) %>
+js-library	.length	<%= String(getvar("a")).length %>
+js-library	.toString	<%= String(getvar("a")).toString() %>
+js-library	.concat	<%= "a".concat("b") %>
+js-library	.replace	
+js-library	.match	
+js-library	.push	
+js-library	.sort	
+js-library	.reduce	
+js-library	Object.keys	<%= Object.keys({a:1}).join() %>
+js-library	Object.values	<%= Object.values({a:1}).join() %>
+js-library	Object.entries	<%= Object.entries({a:1}).length %>
+js-library	Array.isArray	<%= Array.isArray(getvar("a")) %>
+js-library	JSON.stringify	<%- JSON.stringify(getvar("a")) %>
+js-library	JSON.parse	<%= JSON.parse("[1,2]").length %>
+lodash	_.get	<%= _.get(variables, "a.b", 1) %>
+lodash	_.has	<%= _.has(variables, "a.b") %>
+lodash	_.random	<%= _.random(1, 6) %>
+lodash	_.sample	<%= _.sample(["a","b"]) %>
+lodash	_.clamp	<%= _.clamp(getvar("a"), 0, 100) %>
+lodash	_.sum	<%= _.sum([1,2]) %>
+lodash	_.size	<%= _.size([1,2]) %>
+lodash	_.isEmpty	<%= _.isEmpty([]) %>
+lodash	_.toNumber	<%= _.toNumber("3") %>
+lodash	_.keys	<%= _.keys({a:1}).join() %>
+lodash	_.values	<%= _.values({a:1}).join() %>
+lodash	_.set	
+lodash	_.filter	
+lodash	_.map	
+lodash	_.forEach	
+lodash	_.pick	
+lodash	_.omit	
+lodash	_.merge	
+lodash	_.range	
+lodash	_.sortBy	
+lodash	_.uniq	
+lodash	_.shuffle	
+lodash	_.sampleSize	
+lodash	_.find	
+lodash	_.pickBy	
+lodash	_.mapValues	
+lodash	_.isEqual	
+lodash	_.round	
+lodash	_.times	
+lodash	_.join	
+lodash	_.capitalize	
+mvu-update	_.set	<UpdateVariable>_.set('a.b', 1, 2);//why</UpdateVariable>
+mvu-update	_.insert	<UpdateVariable>_.insert('bag', 'key');</UpdateVariable>
+mvu-update	_.assign	<UpdateVariable>_.assign('bag', 0, 'key');</UpdateVariable>
+mvu-update	_.remove	<UpdateVariable>_.remove('bag', 'key');</UpdateVariable>
+mvu-update	_.unset	<UpdateVariable>_.unset('bag');</UpdateVariable>
+mvu-update	_.delete	<UpdateVariable>_.delete('bag');</UpdateVariable>
+mvu-update	_.add	<UpdateVariable>_.add('gold', -5);</UpdateVariable>
+mvu-update	_.move	<UpdateVariable>_.move('a', 'b');</UpdateVariable>
+mvu-update	patch replace	<UpdateVariable><JSONPatch>[{"op":"replace","path":"/a","value":1}]</JSONPatch></UpdateVariable>
+mvu-update	patch delta	<UpdateVariable><JSONPatch>[{"op":"delta","path":"/a","value":1}]</JSONPatch></UpdateVariable>
+mvu-update	patch insert	<UpdateVariable><JSONPatch>[{"op":"insert","path":"/a/-","value":1}]</JSONPatch></UpdateVariable>
+mvu-update	patch add	<UpdateVariable><JSONPatch>[{"op":"add","path":"/a","value":1}]</JSONPatch></UpdateVariable>
+mvu-update	patch remove	<UpdateVariable><JSONPatch>[{"op":"remove","path":"/a"}]</JSONPatch></UpdateVariable>
+mvu-update	patch move	<UpdateVariable><JSONPatch>[{"op":"move","from":"/a","to":"/b"}]</JSONPatch></UpdateVariable>
+mvu-update	$meta schema	
+mvu-update	<StatusPlaceHolderImpl/>	
+entry-mark	@@activate	@@activate\ntext
+entry-mark	@@dont_activate	@@dont_activate\ntext
+entry-mark	@@message_formatting	@@message_formatting\ntext
+entry-mark	@@generate_before	@@generate_before\ntext
+entry-mark	@@generate_after	@@generate_after\ntext
+entry-mark	@@render_before	@@render_before\ntext
+entry-mark	@@render_after	@@render_after\ntext
+entry-mark	@@dont_preload	@@dont_preload\ntext
+entry-mark	@@preload	@@preload\ntext
+entry-mark	@@only_preload	@@only_preload\ntext
+entry-mark	@@always_enabled	@@always_enabled\ntext
+entry-mark	@@private	@@private\ntext
+entry-mark	@@if	@@if variables.a === 1\ntext
+entry-mark	@@iframe	@@iframe\ntext
+entry-mark	@@preprocessing	@@preprocessing\ntext
+entry-setting	[InitVar]	{"comment":"[InitVar]","content":"{\"hp\":[5,\"health\"]}"}
+entry-setting	[InitialVariables]	{"comment":"[InitialVariables]","content":"hp: 5"}
+entry-setting	[GENERATE:BEFORE]	{"comment":"[GENERATE:BEFORE]","content":"x"}
+entry-setting	[GENERATE:AFTER]	{"comment":"[GENERATE:AFTER]","content":"x"}
+entry-setting	[GENERATE:n:BEFORE]	{"comment":"[GENERATE:1:BEFORE]","content":"x"}
+entry-setting	[GENERATE:REGEX]	{"comment":"[GENERATE:REGEX:a]","content":"x"}
+entry-setting	[RENDER:BEFORE]	{"comment":"[RENDER:BEFORE]","content":"x"}
+entry-setting	[RENDER:AFTER]	{"comment":"[RENDER:AFTER]","content":"x"}
+entry-setting	@INJECT	{"comment":"@INJECT pos=1","content":"x"}
+entry-setting	[mvu_update]	{"comment":"[mvu_update]","content":"x"}
+entry-setting	[mvu_plot]	{"comment":"[mvu_plot]","content":"x"}
+entry-setting	constant	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","constant":true}
+entry-setting	selectiveLogic AND ANY	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","selectiveLogic":0}
+entry-setting	selectiveLogic NOT ALL	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","selectiveLogic":1}
+entry-setting	selectiveLogic NOT ANY	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","selectiveLogic":2}
+entry-setting	selectiveLogic AND ALL	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","selectiveLogic":3}
+entry-setting	probability	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","probability":50}
+entry-setting	sticky	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","sticky":3}
+entry-setting	cooldown	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","cooldown":3}
+entry-setting	delay	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","delay":3}
+entry-setting	caseSensitive	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","caseSensitive":true}
+entry-setting	matchWholeWords	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","matchWholeWords":true}
+entry-setting	scanDepth	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","scanDepth":4}
+entry-setting	position	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","position":1}
+entry-setting	depth	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","depth":2}
+entry-setting	order	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","order":9}
+entry-setting	group	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","group":"g"}
+entry-setting	groupWeight	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","groupWeight":20}
+entry-setting	disable	{"key":["a"],"keysecondary":["b","c"],"selective":true,"content":"x","disable":true}
+entry-setting	recursion	
+entry-setting	excludeRecursion	
+entry-setting	preventRecursion	
+entry-setting	delayUntilRecursion	
+entry-setting	useGroupScoring	
+entry-setting	groupOverride	
+entry-setting	ignoreBudget	
+entry-setting	role	
+entry-setting	triggers	
+entry-setting	characterFilter	
+entry-setting	automationId	
+entry-setting	matchPersonaDescription	
+entry-setting	outletName	
+entry-setting	regex keys	
+slash-command	/	
+slash-command	?	
+slash-command	abort	
+slash-command	abs	
+slash-command	add	
+slash-command	addglobalvar	
+slash-command	additional-parameters	
+slash-command	addswipe	
+slash-command	addvar	
+slash-command	api	
+slash-command	api-url	
+slash-command	array-unwrap	
+slash-command	array-wrap	
+slash-command	ask	
+slash-command	autobg	
+slash-command	beep	
+slash-command	bg	
+slash-command	bgcol	
+slash-command	branch-create	
+slash-command	break	
+slash-command	breakpoint	
+slash-command	bubble	
+slash-command	buttons	
+slash-command	caption	
+slash-command	char-create	
+slash-command	char-delete	
+slash-command	char-duplicate	
+slash-command	char-find	
+slash-command	char-get	
+slash-command	char-update	
+slash-command	chat-jump	
+slash-command	chat-manager	
+slash-command	chat-reload	
+slash-command	chat-render	
+slash-command	checkpoint-create	
+slash-command	checkpoint-exit	
+slash-command	checkpoint-get	
+slash-command	checkpoint-go	
+slash-command	checkpoint-list	
+slash-command	checkpoint-parent	
+slash-command	clipboard-get	
+slash-command	clipboard-set	
+slash-command	closechat	
+slash-command	closure-deserialize	
+slash-command	closure-serialize	
+slash-command	comment	
+slash-command	context	
+slash-command	continue	
+slash-command	cos	
+slash-command	count	
+slash-command	createentry	
+slash-command	css-var	
+slash-command	custom-css	
+slash-command	cut	
+slash-command	db	
+slash-command	db-add	
+slash-command	db-delete	
+slash-command	db-disable	
+slash-command	db-enable	
+slash-command	db-get	
+slash-command	db-ingest	
+slash-command	db-list	
+slash-command	db-purge	
+slash-command	db-search	
+slash-command	db-update	
+slash-command	decglobalvar	
+slash-command	decvar	
+slash-command	del	
+slash-command	delay	
+slash-command	delchat	
+slash-command	delname	
+slash-command	delswipe	
+slash-command	div	
+slash-command	echo	
+slash-command	expression-classify	
+slash-command	expression-fallback	
+slash-command	expression-folder-override	
+slash-command	expression-last	
+slash-command	expression-list	
+slash-command	expression-set	
+slash-command	expression-upload	
+slash-command	extension-disable	
+slash-command	extension-enable	
+slash-command	extension-exists	
+slash-command	extension-state	
+slash-command	extension-toggle	
+slash-command	findentry	
+slash-command	flat	
+slash-command	flushglobalvar	
+slash-command	flushinject	
+slash-command	flushvar	
+slash-command	forcesave	
+slash-command	fuzzy	
+slash-command	gen	
+slash-command	genraw	
+slash-command	getcharbook	
+slash-command	getchatbook	
+slash-command	getchatname	
+slash-command	getentryfield	
+slash-command	getglobalbooks	
+slash-command	getglobalvar	
+slash-command	getpersonabook	
+slash-command	getpromptentry	
+slash-command	getvar	
+slash-command	go	
+slash-command	hide	
+slash-command	if	
+slash-command	imagine	
+slash-command	imagine-comfy-workflow	
+slash-command	imagine-source	
+slash-command	imagine-style	
+slash-command	impersonate	
+slash-command	import	
+slash-command	incglobalvar	
+slash-command	incvar	
+slash-command	inject	
+slash-command	input	
+slash-command	instruct	
+slash-command	instruct-off	
+slash-command	instruct-on	
+slash-command	instruct-state	
+slash-command	is-mobile	
+slash-command	len	
+slash-command	let	
+slash-command	list-gallery	
+slash-command	listinjects	
+slash-command	listvar	
+slash-command	loader-hide	
+slash-command	loader-show	
+slash-command	loader-stop	
+slash-command	loader-wrap	
+slash-command	lockbg	
+slash-command	log	
+slash-command	lower	
+slash-command	match	
+slash-command	max	
+slash-command	member-add	
+slash-command	member-count	
+slash-command	member-disable	
+slash-command	member-down	
+slash-command	member-enable	
+slash-command	member-get	
+slash-command	member-peek	
+slash-command	member-remove	
+slash-command	member-up	
+slash-command	message-name	
+slash-command	message-role	
+slash-command	messages	
+slash-command	min	
+slash-command	mod	
+slash-command	model	
+slash-command	movingui	
+slash-command	mul	
+slash-command	newchat	
+slash-command	note	
+slash-command	note-depth	
+slash-command	note-frequency	
+slash-command	note-position	
+slash-command	note-role	
+slash-command	openrouter-providers	
+slash-command	panels	
+slash-command	parser-flag	
+slash-command	pass	
+slash-command	persona-create	
+slash-command	persona-delete	
+slash-command	persona-duplicate	
+slash-command	persona-get	
+slash-command	persona-lock	
+slash-command	persona-set	
+slash-command	persona-sync	
+slash-command	persona-update	
+slash-command	pick-icon	
+slash-command	pm-render	
+slash-command	popup	
+slash-command	pow	
+slash-command	preset	
+slash-command	profile	
+slash-command	profile-create	
+slash-command	profile-genstream	
+slash-command	profile-get	
+slash-command	profile-list	
+slash-command	profile-update	
+slash-command	prompt-post-processing	
+slash-command	proxy	
+slash-command	qr	
+slash-command	qr-arg	
+slash-command	qr-chat-set	
+slash-command	qr-chat-set-off	
+slash-command	qr-chat-set-on	
+slash-command	qr-contextadd	
+slash-command	qr-contextclear	
+slash-command	qr-contextdel	
+slash-command	qr-create	
+slash-command	qr-delete	
+slash-command	qr-get	
+slash-command	qr-list	
+slash-command	qr-set	
+slash-command	qr-set-create	
+slash-command	qr-set-delete	
+slash-command	qr-set-list	
+slash-command	qr-set-off	
+slash-command	qr-set-on	
+slash-command	qr-set-update	
+slash-command	qr-update	
+slash-command	qrset	
+slash-command	rand	
+slash-command	random	
+slash-command	reasoning-collapse	
+slash-command	reasoning-expand	
+slash-command	reasoning-format	
+slash-command	reasoning-get	
+slash-command	reasoning-parse	
+slash-command	reasoning-set	
+slash-command	reasoning-template	
+slash-command	reasoning-toggle	
+slash-command	regenerate	
+slash-command	regex	
+slash-command	regex-preset	
+slash-command	regex-state	
+slash-command	regex-toggle	
+slash-command	reload-page	
+slash-command	rename-char	
+slash-command	renamechat	
+slash-command	replace	
+slash-command	reroll-pick	
+slash-command	resetpanels	
+slash-command	round	
+slash-command	run	
+slash-command	secret-delete	
+slash-command	secret-id	
+slash-command	secret-read	
+slash-command	secret-rename	
+slash-command	secret-write	
+slash-command	send	
+slash-command	sendas	
+slash-command	setentryfield	
+slash-command	setglobalvar	
+slash-command	setinput	
+slash-command	setpromptentry	
+slash-command	setvar	
+slash-command	show-gallery	
+slash-command	sin	
+slash-command	single	
+slash-command	sort	
+slash-command	speak	
+slash-command	sqrt	
+slash-command	start-reply-with	
+slash-command	stop	
+slash-command	stop-strings	
+slash-command	sub	
+slash-command	substr	
+slash-command	summarize	
+slash-command	swipe	
+slash-command	sys	
+slash-command	sysgen	
+slash-command	sysname	
+slash-command	sysprompt	
+slash-command	sysprompt-off	
+slash-command	sysprompt-on	
+slash-command	sysprompt-state	
+slash-command	tag-add	
+slash-command	tag-exists	
+slash-command	tag-import	
+slash-command	tag-list	
+slash-command	tag-remove	
+slash-command	tempchat	
+slash-command	test	
+slash-command	theme	
+slash-command	times	
+slash-command	tokenizer	
+slash-command	tokens	
+slash-command	tools-invoke	
+slash-command	tools-list	
+slash-command	tools-register	
+slash-command	tools-unregister	
+slash-command	translate	
+slash-command	trigger	
+slash-command	trimend	
+slash-command	trimstart	
+slash-command	trimtokens	
+slash-command	unhide	
+slash-command	unlockbg	
+slash-command	upper	
+slash-command	var	
+slash-command	vector-chats-state	
+slash-command	vector-files-prompt	
+slash-command	vector-files-state	
+slash-command	vector-max-entries	
+slash-command	vector-query	
+slash-command	vector-threshold	
+slash-command	vector-worldinfo-state	
+slash-command	vn	
+slash-command	while	
+slash-command	wi-get-timed-effect	
+slash-command	wi-set-timed-effect	
+slash-command	world	
+slash-command	yt-script	
+helper-function	appendAudioList	
+helper-function	appendInexistentScriptButtons	
+helper-function	createCharacter	
+helper-function	createChatMessages	
+helper-function	createLorebook	
+helper-function	createLorebookEntries	
+helper-function	createOrReplaceCharacter	
+helper-function	createOrReplacePersona	
+helper-function	createOrReplacePreset	
+helper-function	createOrReplaceWorldbook	
+helper-function	createPersona	
+helper-function	createPreset	
+helper-function	createWorldbook	
+helper-function	createWorldbookEntries	
+helper-function	deleteCharacter	
+helper-function	deleteChatMessages	
+helper-function	deleteLorebook	
+helper-function	deleteLorebookEntries	
+helper-function	deletePersona	
+helper-function	deletePreset	
+helper-function	deleteTavernFile	
+helper-function	deleteVariable	
+helper-function	deleteWorldbook	
+helper-function	deleteWorldbookEntries	
+helper-function	errorCatched	
+helper-function	eventClearAll	
+helper-function	eventClearEvent	
+helper-function	eventClearListener	
+helper-function	eventEmit	
+helper-function	eventEmitAndWait	
+helper-function	eventMakeFirst	
+helper-function	eventMakeLast	
+helper-function	eventOn	
+helper-function	eventOnButton	
+helper-function	eventOnce	
+helper-function	eventRemoveListener	
+helper-function	formatAsDisplayedMessage	
+helper-function	formatAsTavernRegexedString	
+helper-function	generate	
+helper-function	generateRaw	
+helper-function	getAllEnabledScriptButtons	
+helper-function	getAllVariables	
+helper-function	getAudioList	
+helper-function	getAudioSettings	
+helper-function	getButtonEvent	
+helper-function	getCharAvatarPath	
+helper-function	getCharData	
+helper-function	getCharLorebooks	
+helper-function	getCharWorldbookNames	
+helper-function	getCharacter	
+helper-function	getCharacterIds	
+helper-function	getCharacterNames	
+helper-function	getChatHistoryBrief	
+helper-function	getChatHistoryDetail	
+helper-function	getChatLorebook	
+helper-function	getChatMessages	
+helper-function	getChatWorldbookName	
+helper-function	getCurrentAudio	
+helper-function	getCurrentCharPrimaryLorebook	
+helper-function	getCurrentCharacterId	
+helper-function	getCurrentCharacterName	
+helper-function	getCurrentMessageId	
+helper-function	getCurrentPersonaId	
+helper-function	getCurrentPersonaName	
+helper-function	getExtensionInstallationInfo	
+helper-function	getExtensionType	
+helper-function	getGlobalWorldbookNames	
+helper-function	getIframeName	
+helper-function	getLastMessageId	
+helper-function	getLoadedPresetName	
+helper-function	getLorebookEntries	
+helper-function	getLorebookSettings	
+helper-function	getLorebooks	
+helper-function	getMessageId	
+helper-function	getModelList	
+helper-function	getOrCreateChatLorebook	
+helper-function	getOrCreateChatWorldbook	
+helper-function	getPersona	
+helper-function	getPersonaAvatarPath	
+helper-function	getPersonaIds	
+helper-function	getPersonaNames	
+helper-function	getPreset	
+helper-function	getPresetNames	
+helper-function	getProxyPresetNames	
+helper-function	getScriptButtons	
+helper-function	getScriptId	
+helper-function	getScriptInfo	
+helper-function	getScriptName	
+helper-function	getScriptTrees	
+helper-function	getScriptWorldbookName	
+helper-function	getTavernFile	
+helper-function	getTavernHelperExtensionId	
+helper-function	getTavernHelperVersion	
+helper-function	getTavernRegexes	
+helper-function	getTavernVersion	
+helper-function	getVariables	
+helper-function	getWorldbook	
+helper-function	getWorldbookNames	
+helper-function	importRawCharacter	
+helper-function	importRawChat	
+helper-function	importRawPreset	
+helper-function	importRawTavernRegex	
+helper-function	importRawWorldbook	
+helper-function	initializeGlobal	
+helper-function	injectPrompts	
+helper-function	insertOrAssignVariables	
+helper-function	insertVariables	
+helper-function	installExtension	
+helper-function	isAdmin	
+helper-function	isCharacterTavernRegexesEnabled	
+helper-function	isInstalledExtension	
+helper-function	isPresetNormalPrompt	
+helper-function	isPresetPlaceholderPrompt	
+helper-function	isPresetSystemPrompt	
+helper-function	loadPreset	
+helper-function	pauseAudio	
+helper-function	playAudio	
+helper-function	rebindCharWorldbooks	
+helper-function	rebindChatWorldbook	
+helper-function	rebindGlobalWorldbooks	
+helper-function	refreshOneMessage	
+helper-function	registerMacroLike	
+helper-function	registerVariableSchema	
+helper-function	reinstallExtension	
+helper-function	reloadIframe	
+helper-function	renamePreset	
+helper-function	replaceAudioList	
+helper-function	replaceCharacter	
+helper-function	replaceLorebookEntries	
+helper-function	replacePersona	
+helper-function	replacePreset	
+helper-function	replaceScriptButtons	
+helper-function	replaceScriptInfo	
+helper-function	replaceScriptTrees	
+helper-function	replaceTavernRegexes	
+helper-function	replaceVariables	
+helper-function	replaceWorldbook	
+helper-function	retrieveDisplayedMessage	
+helper-function	rotateChatMessages	
+helper-function	setAudioSettings	
+helper-function	setChatLorebook	
+helper-function	setChatMessages	
+helper-function	setCurrentCharLorebooks	
+helper-function	setLorebookEntries	
+helper-function	setLorebookSettings	
+helper-function	setPreset	
+helper-function	stopAllGeneration	
+helper-function	stopGenerationById	
+helper-function	substitudeMacros	
+helper-function	triggerSlash	
+helper-function	uninjectPrompts	
+helper-function	uninstallExtension	
+helper-function	unregisterMacroLike	
+helper-function	updateCharacterWith	
+helper-function	updateExtension	
+helper-function	updateLorebookEntriesWith	
+helper-function	updatePersonaWith	
+helper-function	updatePresetWith	
+helper-function	updateScriptButtonsWith	
+helper-function	updateScriptTreesWith	
+helper-function	updateTavernRegexesWith	
+helper-function	updateVariablesWith	
+helper-function	updateWorldbookWith	
+helper-function	uploadTavernFile	
+helper-function	waitGlobalInitialized	
