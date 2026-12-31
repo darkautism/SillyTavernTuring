@@ -43,6 +43,60 @@ pub trait World {
     fn ask(&self, op: &str, args: &[Option<Value>]) -> Option<Value>;
 }
 
+/// The world as one turn of a loop sees it: `$loop.N.item`, `.at`, `.held.K`.
+pub struct Inside<'w> {
+    pub world: &'w dyn World,
+    pub id: String,
+    pub item: Value,
+    pub at: usize,
+    pub held: Value,
+}
+
+impl World for Inside<'_> {
+    fn read(&self, path: &str) -> Option<Value> {
+        let Some(own) = path.strip_prefix(LOOP).and_then(|rest| rest.strip_prefix(&self.id)).and_then(|rest| rest.strip_prefix('.')) else {
+            return self.world.read(path);
+        };
+        let mut keys = own.split('.');
+        let start = match keys.next()? {
+            "item" => self.item.clone(),
+            "at" => json!(self.at),
+            _ => self.held.get(keys.next()?.parse::<usize>().ok()?).filter(|value| !nothing(value))?.clone(),
+        };
+        keys.try_fold(start, |value, key| pure("get", &[Some(value), Some(json!(key))]).flatten())
+    }
+
+    fn ask(&self, op: &str, args: &[Option<Value>]) -> Option<Value> {
+        self.world.ask(op, args)
+    }
+}
+
+/// Where a loop's own values are read from.
+pub const LOOP: &str = "$loop.";
+
+/// `undefined` inside a list, which JSON cannot hold.
+fn nothing(value: &Value) -> bool {
+    special(value) == Some("undefined")
+}
+
+/// As `JSON.stringify` writes it: without what is `undefined`, NaN as null.
+fn written(value: Value) -> Value {
+    match value {
+        Value::Object(map) if special(&Value::Object(map.clone())).is_some() => Value::Null,
+        Value::Object(map) => map.into_iter().filter(|(_, value)| !nothing(value)).map(|(key, value)| (key, written(value))).collect(),
+        Value::Array(items) => items.into_iter().map(written).collect(),
+        other => other,
+    }
+}
+
+pub fn items(list: Option<Value>) -> Vec<Value> {
+    match list {
+        Some(Value::Array(items)) => items,
+        Some(Value::String(text)) => text.chars().map(|c| json!(c.to_string())).collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub fn lit(value: impl Into<Value>) -> Expr {
     Expr::Lit(value.into())
 }
@@ -84,6 +138,21 @@ impl Expr {
         }
     }
 
+    /// Whether it has at most `most` parts; stops counting there.
+    pub fn fits(&self, most: usize) -> bool {
+        fn count(expr: &Expr, left: &mut usize) -> bool {
+            if *left == 0 {
+                return false;
+            }
+            *left -= 1;
+            match expr {
+                Expr::Op(_, args) => args.iter().all(|arg| count(arg, left)),
+                _ => true,
+            }
+        }
+        count(self, &mut { most })
+    }
+
     pub fn eval(&self, world: &dyn World) -> Option<Value> {
         match self {
             Self::Lit(value) => Some(value.clone()),
@@ -115,6 +184,13 @@ impl Expr {
             },
             Self::Op("if", args) => {
                 if truthy(&args[0].eval(world)) { args[1].eval(world) } else { args[2].eval(world) }
+            }
+            Self::Op("fold", args) => {
+                let mut held = args[2].eval(world)?;
+                for (at, item) in items(args[1].eval(world)).into_iter().enumerate() {
+                    held = args[3].eval(&Inside { world, id: to_text(&args[0].eval(world)), item, at, held: held.clone() })?;
+                }
+                Some(held)
             }
             Self::Op(name, args) => {
                 let args: Vec<_> = args.iter().map(|arg| arg.eval(world)).collect();
@@ -174,7 +250,7 @@ fn fold(expr: Expr) -> Expr {
         },
         _ => {
             let known: Option<Vec<_>> = args.iter().map(Expr::constant).collect();
-            match known.and_then(|values| pure(name, &values)) {
+            match known.filter(|_| name != "fold").and_then(|values| pure(name, &values)) {
                 Some(Some(value)) => Expr::Lit(value),
                 Some(None) => Expr::Undefined,
                 None => Expr::Op(name, args),
@@ -238,6 +314,61 @@ fn pure(name: &str, args: &[Option<Value>]) -> Option<Option<Value>> {
             _ => to_text(a).contains(&to_text(b)),
         })),
         "starts-with" => Some(json!(to_text(a).starts_with(&to_text(b)))),
+        "list" => Some(args.iter().map(|item| item.clone().unwrap_or_else(|| json!({ "$number": "undefined" }))).collect()),
+        "object" => Some(Value::Object(args.chunks(2).filter_map(|pair| Some((to_text(&pair[0]), pair.get(1)?.clone()?))).collect())),
+        "put" => match a {
+            Some(Value::Object(map)) => {
+                let mut map = map.clone();
+                // A key set to `undefined` is still a key.
+                map.insert(to_text(b), args.get(2).cloned().flatten().unwrap_or_else(|| json!({ "$number": "undefined" })));
+                Some(Value::Object(map))
+            }
+            Some(Value::Array(list)) => {
+                let mut list = list.clone();
+                let at = to_number(b) as usize;
+                while list.len() <= at.min(10_000) {
+                    list.push(Value::Null);
+                }
+                if let Some(slot) = list.get_mut(at) {
+                    *slot = args.get(2).cloned().flatten().unwrap_or(Value::Null);
+                }
+                Some(Value::Array(list))
+            }
+            other => other.clone(),
+        },
+        "append" => {
+            let mut list = items(a.clone());
+            list.extend(args[1..].iter().map(|item| item.clone().unwrap_or(Value::Null)));
+            Some(Value::Array(list))
+        }
+        "matches" => Some(json!(pattern(b)?.is_match(&to_text(a)))),
+        "find-match" => {
+            let (pattern, text) = (pattern(b)?, to_text(a));
+            if to_text(args.get(2).unwrap_or(&None)).contains('g') {
+                let all: Vec<_> = pattern.find_iter(&text).map(|found| json!(found.as_str())).collect();
+                if all.is_empty() { Some(Value::Null) } else { Some(Value::Array(all)) }
+            } else {
+                Some(pattern.captures(&text).map_or(Value::Null, |found| found.iter().map(|part| part.map_or(json!({ "$number": "undefined" }), |part| json!(part.as_str()))).collect()))
+            }
+        }
+        "replace-match" => {
+            let with = to_text(args.get(2).unwrap_or(&None)).replace("$&", "${0}");
+            let with = regex::Regex::new(r"\$(\d+)").expect("the pattern is fixed").replace_all(&with, "$${$1}").into_owned();
+            let (pattern, text) = (pattern(b)?, to_text(a));
+            Some(json!(if to_text(args.get(3).unwrap_or(&None)).contains('g') { pattern.replace_all(&text, with.as_str()) } else { pattern.replace(&text, with.as_str()) }))
+        }
+        "pad-start" => {
+            let (text, size) = (to_text(a), to_number(b) as usize);
+            let fill = args.get(2).cloned().flatten().map_or_else(|| " ".to_string(), |fill| to_text(&Some(fill)));
+            let missing = size.min(10_000).saturating_sub(text.encode_utf16().count());
+            Some(json!(fill.chars().cycle().take(if fill.is_empty() { 0 } else { missing }).collect::<String>() + &text))
+        }
+        "has-key" => Some(json!(match a {
+            Some(Value::Object(map)) => map.contains_key(&to_text(b)),
+            Some(Value::Array(items)) => to_text(b).parse::<usize>().is_ok_and(|at| at < items.len()),
+            _ => false,
+        })),
+        "in-reverse" => Some(items(a.clone()).into_iter().rev().collect()),
         "ends-with" => Some(json!(to_text(a).ends_with(&to_text(b)))),
         "lower" => Some(json!(to_text(a).to_lowercase())),
         "upper" => Some(json!(to_text(a).to_uppercase())),
@@ -292,16 +423,17 @@ fn pure(name: &str, args: &[Option<Value>]) -> Option<Option<Value>> {
         "keys" => Some(match a {
             Some(Value::Object(map)) => map.keys().map(|key| json!(key)).collect(),
             Some(Value::Array(items)) => (0..items.len()).map(|at| json!(at.to_string())).collect(),
+            Some(Value::String(text)) => (0..text.encode_utf16().count()).map(|at| json!(at.to_string())).collect(),
             _ => json!([]),
         }),
         "values" => Some(match a {
             Some(Value::Object(map)) => map.values().cloned().collect(),
-            Some(Value::Array(items)) => items.iter().cloned().collect(),
+            Some(Value::Array(_) | Value::String(_)) => items(a.clone()).into(),
             _ => json!([]),
         }),
         "entries" => Some(match a {
             Some(Value::Object(map)) => map.iter().map(|(key, value)| json!([key, value])).collect(),
-            Some(Value::Array(items)) => items.iter().enumerate().map(|(at, value)| json!([at.to_string(), value])).collect(),
+            Some(Value::Array(_) | Value::String(_)) => items(a.clone()).iter().enumerate().map(|(at, value)| json!([at.to_string(), value])).collect(),
             _ => json!([]),
         }),
         "is-list" => Some(json!(matches!(a, Some(Value::Array(_))))),
@@ -315,7 +447,7 @@ fn pure(name: &str, args: &[Option<Value>]) -> Option<Option<Value>> {
             Some(Value::Array(items)) => number(items.iter().map(|item| to_number(&Some(item.clone()))).sum()),
             _ => Some(json!(0)),
         },
-        "json-text" => a.as_ref().map(|value| json!(value.to_string())),
+        "json-text" => a.as_ref().map(|value| json!(written(value.clone()).to_string())),
         "json" => Some(match a {
             None => json!(""),
             Some(Value::String(text)) => json!(text),
@@ -384,12 +516,18 @@ fn pure(name: &str, args: &[Option<Value>]) -> Option<Option<Value>> {
         "get" => match a {
             Some(Value::Array(items)) if to_text(b) == "length" => Some(json!(items.len())),
             Some(Value::String(text)) if to_text(b) == "length" => Some(json!(text.encode_utf16().count())),
-            Some(Value::Array(items)) => to_text(b).parse::<usize>().ok().and_then(|at| items.get(at).cloned()),
-            Some(Value::Object(map)) => map.get(&to_text(b)).cloned(),
+            Some(Value::Array(items)) => to_text(b).parse::<usize>().ok().and_then(|at| items.get(at).filter(|item| !nothing(item)).cloned()),
+            Some(Value::Object(map)) => map.get(&to_text(b)).filter(|value| !nothing(value)).cloned(),
+            Some(Value::String(text)) => to_text(b).parse::<usize>().ok().and_then(|at| text.encode_utf16().nth(at)).map(|unit| json!(String::from_utf16_lossy(&[unit]))),
             _ => None,
         },
         _ => return None,
     })
+}
+
+/// A pattern this engine can run; one with lookaround is not folded.
+fn pattern(value: &Option<Value>) -> Option<regex::Regex> {
+    regex::Regex::new(&to_text(value)).ok()
 }
 
 pub fn truthy(value: &Option<Value>) -> bool {
@@ -398,6 +536,7 @@ pub fn truthy(value: &Option<Value>) -> bool {
         Some(Value::Bool(b)) => *b,
         Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.0),
         Some(Value::String(s)) => !s.is_empty(),
+        Some(value) if special(value) == Some("NaN") => false,
         Some(_) => true,
     }
 }

@@ -220,20 +220,20 @@ ejs-syntax	variables.x	<%= variables.stat_data.hp %>
 ejs-syntax	defaults	<%= getvar("a", {defaults: 3}) %>
 ejs-syntax	list literal	<%= ["a","b"].includes(getvar("a")) %>
 ejs-syntax	for of list	<% for (const x of ["a","b"]) { %>[<%= x %>]<% } %>
-ejs-syntax	for of state	
-ejs-syntax	for counted	
-ejs-syntax	for in	
+ejs-syntax	for of state	<% for (const x of getvar("a") || []) { %>[<%= x %>]<% } %>
+ejs-syntax	for counted	<% for (let i = 0; i < 3; i++) { %><%= i %><% } %>
+ejs-syntax	for in	<% const all = getvar("a") || {}; for (const k in all) { %><%= k %>=<%= all[k] %>,<% } %>
 ejs-syntax	while	
-ejs-syntax	forEach map filter	
-ejs-syntax	arrow function	
-ejs-syntax	function	
+ejs-syntax	forEach map filter	<%= (Array.isArray(getvar("a")) ? getvar("a") : []).filter(x => x !== "x").map((x, i) => i + ":" + x).join("|") %>
+ejs-syntax	arrow function	<% const f = x => x > 1 ? "hi" : "lo"; %><%= f(getvar("a")) %>
+ejs-syntax	function	<% function f(x) { if (x > 5) return "big"; let y = "small"; return y; } %><%= f(getvar("a")) %>
 ejs-syntax	return	
 ejs-syntax	try catch	
-ejs-syntax	destructuring	
-ejs-syntax	object built in play	
-ejs-syntax	regex literal	
-ejs-syntax	computed path	
-ejs-syntax	write into object	
+ejs-syntax	destructuring	<% const [a, b = 2] = [getvar("a")]; const {c, d: e} = {c: 1, d: getvar("b")}; %><%= a %><%= b %><%= c %><%= e %>
+ejs-syntax	object built in play	<% const o = {a: getvar("a"), b: 2}; %><%= o.a %><%= Object.keys(o).length %>
+ejs-syntax	regex literal	<%= /^\d+$/.test(String(getvar("a"))) %><%= (String(getvar("a")).match(/(\d+)/) || ["", "none"])[1] %>
+ejs-syntax	computed path	<%= ({x: "X", y: "Y"})[getvar("a")] %>
+ejs-syntax	write into object	<% const o = {a: 1}; o.b = getvar("a"); o["c"] = 3; %><%= JSON.stringify(Object.keys(o)) %><%= o.b %>
 ejs-syntax	new Date	
 ejs-syntax	await	<%- await getvar("a") %>
 js-library	Math.floor	<%= Math.floor(getvar("a") / 2) %>
@@ -258,17 +258,17 @@ js-library	.split	<%= String(getvar("a")).split("/")[0] %>
 js-library	.join	<%= ["a","b"].join("-") %>
 js-library	.slice	<%= String(getvar("a")).slice(0, 2) %>
 js-library	.indexOf	<%= String(getvar("a")).indexOf("b") %>
-js-library	.toFixed	
+js-library	.toFixed	<%= Number(getvar("a") > 0 ? 7.25 : 1).toFixed(2) %>
 js-library	.replaceAll	<%= String(getvar("a")).replaceAll("a", "b") %>
 js-library	.repeat	<%= "ab".repeat(2) %>
 js-library	.length	<%= String(getvar("a")).length %>
 js-library	.toString	<%= String(getvar("a")).toString() %>
 js-library	.concat	<%= "a".concat("b") %>
-js-library	.replace	
-js-library	.match	
-js-library	.push	
+js-library	.replace	<%= String(getvar("a")).replace(/[a-z]/g, "_") %>
+js-library	.match	<%= (String(getvar("a")).match(/b/g) || []).length %>
+js-library	.push	<% const l = []; for (const x of getvar("a") || []) { if (!x) continue; l.push(x); } %><%= l.length %>:<%= l.join() %>
 js-library	.sort	
-js-library	.reduce	
+js-library	.reduce	<%= (Array.isArray(getvar("a")) ? getvar("a") : []).reduce((n, x) => n + 1, 0) %>
 js-library	Object.keys	<%= Object.keys({a:1}).join() %>
 js-library	Object.values	<%= Object.values({a:1}).join() %>
 js-library	Object.entries	<%= Object.entries({a:1}).length %>

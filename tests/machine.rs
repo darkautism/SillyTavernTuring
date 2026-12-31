@@ -3,7 +3,8 @@
 use serde_json::{Value, json};
 
 fn read(entries: Value) -> Value {
-    serde_json::to_value(stt::extract(json!({ "entries": entries }).to_string().as_bytes()).unwrap()).unwrap()
+    let card = json!({ "data": { "name": "t", "first_mes": "", "character_book": { "entries": entries } } });
+    serde_json::to_value(stt::extract(card.to_string().as_bytes()).unwrap()).unwrap()
 }
 
 fn entry(name: &str, order: i64, text: &str) -> Value {
@@ -81,7 +82,7 @@ fn an_entry_that_mentions_another_s_key_is_named_as_its_source() {
         key("silent", "silent", "lighthouse", json!({ "preventRecursion": true })),
     ]));
     let sources = |name: &str| found["rules"].as_array().unwrap().iter().find(|rule| rule["name"] == name).unwrap()["when"][2][1]["also_in"].clone();
-    assert_eq!(sources("lighthouse"), json!(["/entries/0"]));
+    assert_eq!(sources("lighthouse"), json!(["/data/character_book/entries/0"]));
     assert_eq!(sources("keeper"), Value::Null);
 }
 

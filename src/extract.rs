@@ -10,7 +10,7 @@ use crate::{
     expr::{Expr, and, lit, not, op},
     initvar,
     machine::{self, Move, Phase},
-    mvu, reduce,
+    mvu, reduce, script,
     template::{self, Act, Fate, Step, lower},
 };
 
@@ -28,6 +28,12 @@ pub struct Extraction {
     scripted: bool,
     #[serde(skip)]
     names: Vec<Rule>,
+    #[serde(skip)]
+    schema: Option<script::Type>,
+    /// A whole card. A loose book is used beside a card that may write the
+    /// same variables, so nothing is concluded from what the book never does.
+    #[serde(skip)]
+    pub(crate) closed: bool,
 }
 
 /// Text that never changes.
@@ -52,6 +58,9 @@ pub struct State {
     /// Kept by the host's own machinery, never named in the card.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub implicit: bool,
+    /// What the card's schema says it may hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<script::Type>,
     /// The ranges of values the card's conditions tell apart.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub phases: Vec<Phase>,
@@ -84,7 +93,52 @@ pub enum Effect {
     /// The model decides; the engine only knows what it may touch.
     ModelWrites(String),
     Tell { what: &'static str, with: Vec<Expr> },
+    /// Something shown that can look at the story and never change it.
+    View { id: String, reads: BTreeSet<String> },
     Rewrite { find: String, with: String, on: Value },
+    /// The parts once for every item of `over`. `start` and `next` are the
+    /// values carried from turn to turn, read as `$loop.ID.held.N`.
+    Each { id: String, over: Expr, start: Expr, next: Expr, parts: Vec<Part> },
+}
+
+#[derive(Debug, Serialize)]
+pub struct Part {
+    pub when: Expr,
+    #[serde(rename = "do")]
+    pub effect: Effect,
+}
+
+impl Effect {
+    /// Every expression inside, conditions of its parts included.
+    pub fn exprs(&self, see: &mut dyn FnMut(&Expr)) {
+        match self {
+            Self::Print(value) | Self::Set { to: value, .. } => see(value),
+            Self::Tell { with, .. } => with.iter().for_each(see),
+            Self::Each { over, start, next, parts, .. } => {
+                [over, start, next].into_iter().for_each(&mut *see);
+                for part in parts {
+                    see(&part.when);
+                    part.effect.exprs(see);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn exprs_mut(&mut self, change: &mut dyn FnMut(&mut Expr)) {
+        match self {
+            Self::Print(value) | Self::Set { to: value, .. } => change(value),
+            Self::Tell { with, .. } => with.iter_mut().for_each(change),
+            Self::Each { over, start, next, parts, .. } => {
+                [over, start, next].into_iter().for_each(&mut *change);
+                for part in parts {
+                    change(&mut part.when);
+                    part.effect.exprs_mut(change);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -140,6 +194,10 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, String> {
             place: Value::Null,
         });
     }
+    out.closed = parts.card.is_some();
+    if let Some(schema) = out.schema.take() {
+        out.shape("stat_data", &schema);
+    }
     out.share();
     out.connect();
     machine::solve(&mut out);
@@ -187,7 +245,14 @@ impl Extraction {
             for block in updates {
                 self.text(from, "", &text[at..block.start], when, place.clone());
                 let inside = &text[block.clone()];
-                match mvu::changes(inside) {
+                let start = regex::Regex::new(r"(?is)<initvar>(.*?)</initvar>").expect("the pattern is fixed");
+                let declared = start.captures(inside).map(|found| initvar::parse(&found[1], "stat_data").ok_or("initial values that are neither JSON nor YAML".to_string()));
+                let changes = match declared {
+                    // The greeting starts the story from values of its own.
+                    Some(leaves) => leaves.map(|leaves| leaves.into_iter().map(|(path, value, _)| (path, lit(value))).collect()),
+                    None => mvu::changes(inside),
+                };
+                match changes {
                     Ok(writes) => {
                         self.count(Fate::Rules, inside.len());
                         for (path, to) in writes {
@@ -226,14 +291,23 @@ impl Extraction {
                 }
                 continue;
             }
-            let effect = match act {
-                Act::Show(text) => Effect::Show(self.datum(from, name, &text)),
-                Act::Print(value) => Effect::Print(value),
-                Act::Set(path, to) => Effect::Set { path, to },
-                Act::Include(entry) => Effect::Include(entry),
-                Act::Tell(what, with) => Effect::Tell { what, with },
-            };
+            let effect = self.effect(from, name, act);
             self.rules.push(Rule { from: from.into(), name: name.into(), when, effect, place: place.clone() });
+        }
+    }
+
+    fn effect(&mut self, from: &str, name: &str, act: Act) -> Effect {
+        match act {
+            Act::Show(text) => Effect::Show(self.datum(from, name, &text)),
+            Act::Print(value) => Effect::Print(value),
+            Act::Set(path, to) => Effect::Set { path, to },
+            Act::Include(entry) => Effect::Include(entry),
+            Act::Tell(what, with) => Effect::Tell { what, with },
+            Act::Each(each) => {
+                let parts = each.steps.into_iter().map(|step| Part { when: reduce::condition(&step.guard), effect: self.effect(from, name, step.act) });
+                let parts = parts.collect();
+                Effect::Each { id: each.id, over: each.over, start: each.start, next: each.next, parts }
+            }
         }
     }
 
@@ -336,8 +410,51 @@ impl Extraction {
             self.rules.push(Rule { from: from.into(), name: name.into(), when: lit(true), effect: Effect::Tell { what: "library", with: vec![lit("MVU")] }, place: Value::Null });
             return;
         }
+        let found = script::read(code, true);
+        if let Some(schema) = &found.schema {
+            self.schema = Some(schema.clone());
+        }
+        self.judge(from, name, "script", code, found);
+    }
+
+    /// Code that can only look at the story is part of how it is shown. Code
+    /// that can change it, or cannot be judged, is left over with the reason.
+    fn judge(&mut self, from: &str, name: &str, what: &'static str, code: &str, found: script::Script) {
+        if found.acts.is_empty() && found.unclear.is_empty() {
+            self.count(Fate::Data, code.len());
+            let id = self.datum(from, name, code);
+            self.rules.push(Rule { from: from.into(), name: name.into(), when: lit(true), effect: Effect::View { id, reads: found.reads }, place: Value::Null });
+            return;
+        }
         self.count(Fate::Residue, code.len());
-        self.leave(from, "script (JavaScript)", code);
+        for reason in &found.unclear {
+            self.leave(from, format!("{what} {reason}"), "");
+        }
+        if !found.acts.is_empty() {
+            self.leave(from, format!("{what} that changes the story: {}", found.acts.into_iter().collect::<Vec<_>>().join(", ")), "");
+        }
+        if let Some(last) = self.residue.last_mut() {
+            last.text = code.into();
+        }
+    }
+
+    /// Puts the declared types on the state they are about.
+    fn shape(&mut self, path: &str, declared: &script::Type) {
+        if declared.kind == "object" && !declared.fields.is_empty() {
+            for (key, field) in &declared.fields {
+                self.shape(&format!("{path}.{}", normal(key)), field);
+            }
+            return;
+        }
+        let under = format!("{path}.");
+        match self.state.iter_mut().find(|state| state.path == path) {
+            Some(state) => state.shape = Some(declared.clone()),
+            None => {
+                let inside = self.state.iter().any(|state| state.path.starts_with(&under));
+                let initial = declared.default.clone().filter(|_| !inside);
+                self.state.push(State { path: path.into(), initial, note: declared.note.clone(), shape: Some(declared.clone()), ..State::default() });
+            }
+        }
     }
 
     /// A rewriting rule is already data; a page with code in it is not.
@@ -353,8 +470,8 @@ impl Extraction {
         }
         let lower = with.to_lowercase();
         if ["<script", "<html", "<body", " onclick=", "javascript:"].iter().any(|mark| lower.contains(mark)) {
-            self.count(Fate::Residue, whole.len());
-            return self.leave(from, "page with code, shown by a rewrite", &whole);
+            let found = script::page(with);
+            return self.judge(from, text("scriptName"), "page", &whole, found);
         }
         self.count(Fate::Rules, whole.len());
         let on = json!({
@@ -607,11 +724,7 @@ impl Extraction {
             };
             for rule in self.rules.iter_mut().filter(|rule| rule.from == from) {
                 rule.when = put(&rule.when);
-                match &mut rule.effect {
-                    Effect::Print(value) | Effect::Set { to: value, .. } => *value = put(value),
-                    Effect::Tell { with, .. } => with.iter_mut().for_each(|value| *value = put(value)),
-                    _ => {}
-                }
+                rule.effect.exprs_mut(&mut |value| *value = put(value));
             }
             let mut next = now.clone();
             for rule in names.iter().filter(|rule| rule.from == from && spot(rule) == (place.clone(), order)) {
@@ -629,7 +742,7 @@ impl Extraction {
     /// Ties every variable to the rules that read and write it.
     fn connect(&mut self) {
         // MVU keeps `[value, note]`, so scripts read the value as `x[0]`.
-        let pairs: BTreeSet<String> = self.state.iter().filter(|state| state.note.is_some()).map(|state| state.path.clone()).collect();
+        let pairs: BTreeSet<String> = self.state.iter().filter(|state| state.note.is_some() && state.shape.is_none()).map(|state| state.path.clone()).collect();
         let mut states: BTreeMap<String, State> = BTreeMap::new();
         for mut state in std::mem::take(&mut self.state) {
             state.read_by.clear();
@@ -640,16 +753,11 @@ impl Extraction {
             let mut reads = BTreeSet::new();
             unpair(&mut rule.when, &pairs);
             rule.when.walk(&mut |part| if let Expr::Var(path) = part { reads.insert(path.clone()); });
-            if let Effect::Tell { with, .. } = &mut rule.effect {
-                for value in with {
-                    unpair(value, &pairs);
-                    value.walk(&mut |part| if let Expr::Var(path) = part { reads.insert(path.clone()); });
-                }
-            }
-            if let Effect::Print(value) | Effect::Set { to: value, .. } = &mut rule.effect {
+            rule.effect.exprs_mut(&mut |value| {
                 unpair(value, &pairs);
                 value.walk(&mut |part| if let Expr::Var(path) = part { reads.insert(path.clone()); });
-            }
+            });
+            reads.retain(|path| !path.starts_with(crate::expr::LOOP));
             if let Effect::Set { path, .. } = &mut rule.effect
                 && let Some(whole) = path.strip_suffix(".0").filter(|whole| pairs.contains(*whole))
             {
@@ -742,7 +850,7 @@ impl Source {
             return None;
         }
         let steps = lower(entry.text()).steps;
-        let open = steps.iter().any(|step| matches!(step.act, Act::Print(_) | Act::Include(_)));
+        let open = steps.iter().any(|step| matches!(step.act, Act::Print(_) | Act::Include(_) | Act::Each(_)));
         let text: String = steps.iter().filter_map(|step| if let Act::Show(text) = &step.act { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("\n");
         Some(Self { at: entry.at.clone(), lower: text.to_lowercase(), text, open })
     }

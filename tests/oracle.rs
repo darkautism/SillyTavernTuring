@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use boa_engine::{Context, Source};
 use serde_json::{Value, json};
 use stt::{
-    expr::{Expr, World, to_text, truthy},
-    template::{Act, lower},
+    expr::{Expr, Inside, World, items, to_text, truthy},
+    template::{Act, Step, lower},
 };
 
 const HOST: &str = r#"
@@ -101,11 +101,25 @@ fn states(steps: &[stt::template::Step]) -> Vec<Value> {
         }
         _ => {}
     });
-    for step in steps {
-        see(&step.guard);
-        if let Act::Print(value) | Act::Set(_, value) = &step.act {
-            see(value);
+    fn all(steps: &[Step], see: &mut dyn FnMut(&Expr)) {
+        for step in steps {
+            see(&step.guard);
+            match &step.act {
+                Act::Print(value) | Act::Set(_, value) => see(value),
+                Act::Each(each) => {
+                    [&each.over, &each.start, &each.next].into_iter().for_each(&mut *see);
+                    all(&each.steps, see);
+                }
+                _ => {}
+            }
         }
+    }
+    all(steps, &mut see);
+    let named: Vec<String> = values.iter().filter_map(|value| value.as_str().map(str::to_string)).collect();
+    values.extend([json!([]), json!(["x", 3, "y"]), json!({ "a": 1, "b": "x" }), json!([{ "a": 1 }, { "a": 2 }]), json!({ "k": { "a": 5 }, "l": { "a": "x" } })]);
+    if named.len() > 3 {
+        values.push(named.iter().rev().take(12).map(|key| (key.clone(), json!(1))).collect());
+        values.push(json!([named.iter().rev().take(12).map(|key| (key.clone(), json!("x"))).collect::<serde_json::Map<_, _>>()]));
     }
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     let mut next = |below: usize| {
@@ -128,6 +142,48 @@ fn states(steps: &[stt::template::Step]) -> Vec<Value> {
         .collect()
 }
 
+fn settled(steps: &[Step], fixed: &mut bool) {
+    for step in steps {
+        let mut see = |expr: &Expr| expr.walk(&mut |part| if let Expr::Op("host" | "random" | "random-int" | "random-of", _) = part { *fixed = false });
+        see(&step.guard);
+        match &step.act {
+            Act::Print(value) => see(value),
+            Act::Set(path, value) if !path.starts_with('$') => see(value),
+            Act::Show(_) => {}
+            Act::Each(each) => {
+                [&each.over, &each.start, &each.next].into_iter().for_each(see);
+                settled(&each.steps, fixed);
+            }
+            _ => *fixed = false,
+        }
+    }
+}
+
+fn play(steps: &[Step], world: &dyn World, shown: &mut String, changed: &mut Value) {
+    for step in steps {
+        if !truthy(&step.guard.eval(world)) {
+            continue;
+        }
+        match &step.act {
+            Act::Show(text) => *shown += text,
+            Act::Print(value) => match value.eval(world) {
+                None | Some(Value::Null) => {}
+                value => *shown += &to_text(&value),
+            },
+            Act::Set(path, value) => put(changed, path, plain(value.eval(world))),
+            Act::Each(each) => {
+                let mut held = each.start.eval(world).unwrap();
+                for (at, item) in items(each.over.eval(world)).into_iter().enumerate() {
+                    let inside = Inside { world, id: each.id.clone(), item, at, held: held.clone() };
+                    play(&each.steps, &inside, shown, changed);
+                    held = each.next.eval(&inside).unwrap();
+                }
+            }
+            _ => unreachable!("only settled steps get here"),
+        }
+    }
+}
+
 /// How many states were compared; an error says where the two disagree.
 fn compare(template: &str) -> Result<usize, String> {
     let found = lower(template);
@@ -135,16 +191,7 @@ fn compare(template: &str) -> Result<usize, String> {
         return Ok(0);
     }
     let mut fixed = true;
-    for step in &found.steps {
-        let mut see = |expr: &Expr| expr.walk(&mut |part| if let Expr::Op("host" | "random" | "random-int" | "random-of", _) = part { fixed = false });
-        see(&step.guard);
-        match &step.act {
-            Act::Print(value) => see(value),
-            Act::Set(path, value) if !path.starts_with('$') => see(value),
-            Act::Show(_) => {}
-            _ => fixed = false,
-        }
-    }
+    settled(&found.steps, &mut fixed);
     if !fixed {
         return Ok(0);
     }
@@ -153,20 +200,7 @@ fn compare(template: &str) -> Result<usize, String> {
         let Some((text, after)) = run_js(template, &state) else { continue };
         let world = State(state.clone());
         let (mut ours, mut changed) = (String::new(), state.clone());
-        for step in &found.steps {
-            if !truthy(&step.guard.eval(&world)) {
-                continue;
-            }
-            match &step.act {
-                Act::Show(text) => ours += text,
-                Act::Print(value) => match value.eval(&world) {
-                    None | Some(Value::Null) => {}
-                    value => ours += &to_text(&value),
-                },
-                Act::Set(path, value) => put(&mut changed, path, plain(value.eval(&world))),
-                _ => unreachable!("only fixed steps get here"),
-            }
-        }
+        play(&found.steps, &world, &mut ours, &mut changed);
         let number = |text: &Value| serde_json::from_str::<BTreeMap<String, Value>>(&text.to_string().replace(".0,", ",").replace(".0}", "}")).ok();
         if ours != text || number(&changed) != number(&after) {
             return Err(format!("{template}\nstate {state}\nJavaScript {text:?} {after}\nextracted  {ours:?} {changed}"));

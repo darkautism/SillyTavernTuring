@@ -10,6 +10,7 @@ pub mod machine;
 mod macros;
 pub mod mvu;
 pub mod reduce;
+pub mod script;
 pub mod template;
 
 pub use extract::{Extraction, extract};
