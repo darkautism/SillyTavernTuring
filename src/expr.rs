@@ -4,7 +4,9 @@
 //! reads state, any other array is an operator with its arguments, and a
 //! literal array or object is `["quote", value]`.
 
-use serde::{Serialize, Serializer, ser::SerializeSeq};
+use std::{cell::RefCell, collections::HashMap};
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser::SerializeSeq};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +36,58 @@ impl Serialize for Expr {
         }
     }
 }
+
+/// Operators an expression read back may use: those that depend on state and
+/// constants alone and cannot make a text or list much larger than it was.
+/// Keyword matches, chance and loops belong to the game and stay out.
+const READABLE: &[&str] = &[
+    "and", "or", "if", "??", "not", "bool", "===", "!==", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "min", "max", "number", "parse-float", "parse-int", "floor", "ceil", "round", "abs",
+    "text", "trim", "typeof", "includes", "starts-with", "ends-with", "list", "matches", "find-match", "has-key", "lower", "upper", "split", "slice", "index-of", "to-fixed", "concat", "keys", "values",
+    "is-list", "size", "sum", "get", "append", "macro-false",
+];
+/// How deep an expression read back may go. JSON readers commonly stop at 128
+/// levels, and the program around it needs some of them.
+const DEEPEST: usize = 80;
+
+impl Expr {
+    /// Reads what `Serialize` writes. `None` for anything else, and for an
+    /// operator that needs more than state to answer.
+    pub fn read(written: &Value) -> Option<Self> {
+        fn read(value: &Value, depth: usize) -> Option<Expr> {
+            let Value::Array(items) = value else {
+                return (!value.is_object()).then(|| Expr::Lit(value.clone()));
+            };
+            let name = items.first()?.as_str()?;
+            match (name, &items[1..]) {
+                ("quote", [value]) => Some(Expr::Lit(value.clone())),
+                ("undefined", []) => Some(Expr::Undefined),
+                ("var", [Value::String(path)]) => Some(Expr::Var(path.clone())),
+                (_, args) if depth < DEEPEST => {
+                    let name = READABLE.iter().find(|known| **known == name)?;
+                    let args: Vec<_> = args.iter().map(|arg| read(arg, depth + 1)).collect::<Option<_>>()?;
+                    let needed = match *name {
+                        "and" | "or" | "list" => 0,
+                        "if" => 3,
+                        "??" => 2,
+                        _ => 1,
+                    };
+                    (args.len() >= needed).then_some(Expr::Op(name, args))
+                }
+                _ => None,
+            }
+        }
+        read(written, 0).filter(|expr| expr.fits(LARGEST))
+    }
+}
+
+impl<'de> Deserialize<'de> for Expr {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        Self::read(&Value::deserialize(from)?).ok_or_else(|| D::Error::custom("not an expression on state alone"))
+    }
+}
+
+/// Most parts one expression may have.
+pub const LARGEST: usize = 4000;
 
 /// What an expression is evaluated against.
 pub trait World {
@@ -536,8 +590,21 @@ fn pure(name: &str, args: &[Option<Value>]) -> Option<Option<Value>> {
 }
 
 /// A pattern this engine can run; one with lookaround is not folded.
+/// Compiled once per thread: a condition is asked again every turn.
 fn pattern(value: &Option<Value>) -> Option<regex::Regex> {
-    regex::Regex::new(&to_text(value)).ok()
+    thread_local!(static SEEN: RefCell<HashMap<String, Option<regex::Regex>>> = RefCell::default());
+    let text = to_text(value);
+    SEEN.with_borrow_mut(|seen| {
+        if let Some(found) = seen.get(&text) {
+            return found.clone();
+        }
+        if seen.len() >= 500 {
+            seen.clear();
+        }
+        let made = regex::RegexBuilder::new(&text).size_limit(1 << 20).build().ok();
+        seen.insert(text, made.clone());
+        made
+    })
 }
 
 pub fn truthy(value: &Option<Value>) -> bool {
@@ -645,5 +712,21 @@ mod tests {
         let keys = pure("keys", &[Some(object)]);
         if cfg!(feature = "order") { assert_eq!(keys, Some(Some(json!(["b", "a"])))) } else { assert_eq!(keys, None) }
         assert_eq!(pure("keys", &[Some(json!({ "a": 1 }))]), Some(Some(json!(["a"]))));
+    }
+
+    #[test]
+    fn a_condition_reads_back_as_it_was_written() {
+        let condition = and(Expr::Op(">=", vec![Expr::Op("number", vec![Expr::Var("stat_data.a".into())]), lit(5)]), Expr::Op("!==", vec![Expr::Var("b".into()), Expr::Undefined]));
+        let written = serde_json::to_value(&condition).unwrap();
+        assert_eq!(Expr::read(&written), Some(condition));
+        assert_eq!(Expr::read(&json!(["quote", ["var", "x"]])), Some(Expr::Lit(json!(["var", "x"]))));
+        for bad in [json!(["mentions-any", ["quote", []]]), json!(["repeat", "a", 9]), json!(["if", true]), json!([]), json!({ "a": 1 }), json!(["nonsense", 1])] {
+            assert_eq!(Expr::read(&bad), None, "{bad}");
+        }
+        let mut deep = json!(true);
+        for _ in 0..DEEPEST + 1 {
+            deep = json!(["not", deep]);
+        }
+        assert_eq!(Expr::read(&deep), None);
     }
 }
