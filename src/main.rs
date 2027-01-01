@@ -1,12 +1,35 @@
+#[cfg(feature = "fetch")]
+mod fetch;
+
 use std::{collections::BTreeMap, path::{Path, PathBuf}, process::ExitCode};
 
-const USAGE: &str = "stt <card.json|card.png>   print data, state, rules and residue as JSON\nstt check <file or folder>…   report how much is left over; fails unless nothing is";
+const USAGE: &str = "stt <card.json|card.png>   print data, state, rules and residue as JSON\nstt check <file or folder>…   report how much is left over; fails unless nothing is\n\n--fetch <folder>   also read code the card loads from the web; it is kept in the folder and never run";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "fetch")]
+    let store = match args.iter().position(|arg| arg == "--fetch") {
+        Some(at) if at + 1 < args.len() => {
+            let folder = args.drain(at..at + 2).nth(1).expect("two were taken");
+            match fetch::Store::open(folder.into()) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    eprintln!("cannot keep fetched code: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => None,
+    };
+    let library = |address: &str| -> Option<String> {
+        #[cfg(feature = "fetch")]
+        return store.as_ref()?.get(address);
+        #[cfg(not(feature = "fetch"))]
+        return { let _ = address; None };
+    };
     match args.split_first() {
-        Some((first, paths)) if first == "check" && !paths.is_empty() => check(paths),
-        Some((path, [])) if path != "check" && !path.starts_with('-') => match std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| stt::extract(&bytes)) {
+        Some((first, paths)) if first == "check" && !paths.is_empty() => check(paths, &library),
+        Some((path, [])) if path != "check" && !path.starts_with('-') => match std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| stt::extract_with(&bytes, &library)) {
             Ok(found) => {
                 println!("{}", serde_json::to_string_pretty(&found).expect("the result is plain JSON"));
                 if !found.residue.is_empty() {
@@ -36,14 +59,14 @@ fn files(path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn check(paths: &[String]) -> ExitCode {
+fn check(paths: &[String], library: stt::script::Library) -> ExitCode {
     let mut all = Vec::new();
     paths.iter().for_each(|path| files(Path::new(path), &mut all));
     let (mut clean, mut read, mut left, mut input) = (0, 0, 0, 0);
     let mut reasons: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     for path in &all {
-        let found = match std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| stt::extract(&bytes)) {
+        let found = match std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| stt::extract_with(&bytes, library)) {
             Ok(found) => found,
             Err(error) => {
                 *skipped.entry(error.split(':').next().unwrap_or_default().to_string()).or_default() += 1;

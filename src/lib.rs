@@ -13,4 +13,4 @@ pub mod reduce;
 pub mod script;
 pub mod template;
 
-pub use extract::{Extraction, extract};
+pub use extract::{Extraction, extract, extract_with};

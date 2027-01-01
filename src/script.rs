@@ -49,6 +49,43 @@ pub struct Script {
     pub acts: BTreeSet<String>,
     /// Why it cannot be judged.
     pub unclear: BTreeSet<String>,
+    /// Addresses of code it runs that is not in the card, and whether each
+    /// is a page.
+    pub loads: BTreeSet<(String, bool)>,
+}
+
+/// Code by its address, for whoever has it.
+pub type Library<'l> = &'l dyn Fn(&str) -> Option<String>;
+
+const MOST_LOADS: usize = 64;
+
+impl Script {
+    /// Judges the code it loads as if it stood in the card.
+    pub fn link(mut self, library: Library) -> Self {
+        let mut seen = BTreeSet::new();
+        let mut queue: Vec<_> = std::mem::take(&mut self.loads).into_iter().collect();
+        while let Some((address, as_page)) = queue.pop() {
+            if !seen.insert(address.clone()) {
+                continue;
+            }
+            let code = if seen.len() > MOST_LOADS { None } else { library(&address) };
+            let Some(code) = code else {
+                self.unclear.insert("loads code from elsewhere".into());
+                continue;
+            };
+            let found = if as_page { page(&code) } else { read(&code, true) };
+            self.schema = self.schema.or(found.schema);
+            self.reads.extend(found.reads);
+            self.acts.extend(found.acts);
+            self.unclear.extend(found.unclear);
+            queue.extend(found.loads.into_iter().map(|(inner, page)| (join(&address, &inner), page)));
+        }
+        self
+    }
+}
+
+fn join(base: &str, address: &str) -> String {
+    url::Url::parse(base).and_then(|base| base.join(address)).map_or_else(|_| address.to_string(), |whole| whole.to_string())
 }
 
 const READS: &[&str] = &[
@@ -116,6 +153,7 @@ pub fn page(html: &str) -> Script {
         all.reads.extend(script.reads);
         all.acts.extend(script.acts);
         all.unclear.extend(script.unclear);
+        all.loads.extend(script.loads);
     };
     let regex = |pattern: &str| regex::Regex::new(pattern).expect("the pattern is fixed");
     let html = regex(r"(?s)<!--.*?-->").replace_all(html, "");
@@ -123,7 +161,7 @@ pub fn page(html: &str) -> Script {
         let head = &block[1];
         if let Some(from) = regex(r#"(?i)\bsrc\s*=\s*["']?([^"'\s>]+)"#).captures(head) {
             if !known(&from[1]) {
-                add(Script { unclear: ["loads code from elsewhere".to_string()].into(), ..Script::default() });
+                add(Script { loads: [(from[1].to_string(), false)].into(), ..Script::default() });
             }
             continue;
         }
@@ -171,6 +209,12 @@ struct Reach<'f> {
 }
 
 impl Reach<'_> {
+    fn load(&mut self, address: &str, page: bool) {
+        if !known(address) {
+            self.found.loads.insert((address.to_string(), page));
+        }
+    }
+
     fn name(&mut self, name: &str) {
         if READS.contains(&name) {
             self.found.reads.insert(name.into());
@@ -243,7 +287,9 @@ impl<'a> Visit<'a> for Reach<'_> {
             let method = member.property.name.as_str();
             // jQuery's `load` and `getScript` run what they fetch, and a
             // function's `constructor` makes a new one from text.
-            if method == "load" && !call.arguments.is_empty() && matches!(call.arguments[0].as_expression(), Some(Expression::StringLiteral(_) | Expression::TemplateLiteral(_) | Expression::BinaryExpression(_)))
+            if method == "load" && let Some(Expression::StringLiteral(address)) = call.arguments.first().and_then(Argument::as_expression) {
+                self.load(address.value.as_str().unwrap_or_default(), true);
+            } else if method == "load" && !call.arguments.is_empty() && matches!(call.arguments[0].as_expression(), Some(Expression::StringLiteral(_) | Expression::TemplateLiteral(_) | Expression::BinaryExpression(_)))
                 || matches!(method, "getScript" | "ajax" | "constructor")
             {
                 self.found.unclear.insert("loads code from elsewhere".into());
@@ -253,13 +299,18 @@ impl<'a> Visit<'a> for Reach<'_> {
     }
 
     fn visit_import_declaration(&mut self, import: &ImportDeclaration<'a>) {
-        if !known(import.source.value.as_str().unwrap_or_default()) {
-            self.found.unclear.insert("loads code from elsewhere".into());
-        }
+        self.load(import.source.value.as_str().unwrap_or_default(), false);
     }
 
-    fn visit_import_expression(&mut self, _: &ImportExpression<'a>) {
-        self.found.unclear.insert("loads code from elsewhere".into());
+    fn visit_export_all_declaration(&mut self, export: &ExportAllDeclaration<'a>) {
+        self.load(export.source.value.as_str().unwrap_or_default(), false);
+    }
+
+    fn visit_import_expression(&mut self, import: &ImportExpression<'a>) {
+        match &import.source {
+            Expression::StringLiteral(address) => self.load(address.value.as_str().unwrap_or_default(), false),
+            _ => drop(self.found.unclear.insert("loads code from an address made in play".into())),
+        }
     }
 
     fn visit_string_literal(&mut self, text: &StringLiteral<'a>) {

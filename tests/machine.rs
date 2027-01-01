@@ -98,3 +98,22 @@ fn a_name_one_entry_declares_is_settled_in_the_entries_after_it() {
     let alone = read(json!([entry("scene", 2, "<% if (place === 'harbour') { %>Gulls.<% } %>")]));
     assert_eq!(alone["residue"][0]["reason"], "name nothing in the card declares");
 }
+
+#[test]
+fn code_a_card_loads_is_read_when_someone_has_it() {
+    let card = json!({ "data": { "name": "t", "first_mes": "", "extensions": { "tavern_helper": { "scripts": [
+        { "enabled": true, "name": "types", "content": "import 'https://example.com/a/types.js'" }
+    ] } } } });
+    let bytes = card.to_string();
+    let alone = serde_json::to_value(stt::extract(bytes.as_bytes()).unwrap()).unwrap();
+    assert_eq!(alone["residue"][0]["reason"], "script loads code from elsewhere");
+    let library = |address: &str| match address {
+        "https://example.com/a/types.js" => Some("import { trust } from './trust.js'; registerMvuSchema(z.object({ trust: z.number().min(0).max(100).prefault(5) }))".to_string()),
+        "https://example.com/a/trust.js" => Some("export const trust = 1;".to_string()),
+        _ => None,
+    };
+    let found = serde_json::to_value(stt::extract_with(bytes.as_bytes(), &library).unwrap()).unwrap();
+    assert_eq!(found["residue"], json!([]));
+    let trust = state(&found, "stat_data.trust");
+    assert_eq!((&trust["initial"], &trust["shape"]["max"]), (&json!(5), &json!(100.0)));
+}

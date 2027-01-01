@@ -169,6 +169,11 @@ const NOTES: &[&str] = &["name", "nickname", "creator_notes", "creator", "charac
 const QUIET_EXTENSIONS: &[&str] = &["talkativeness", "fav", "chub", "pygmalion_id", "github_repo", "source_url", "backyard", "risuai", "agnai", "tags"];
 
 pub fn extract(bytes: &[u8]) -> Result<Extraction, String> {
+    extract_with(bytes, &|_| None)
+}
+
+/// `library` answers with the code at an address the card loads from.
+pub fn extract_with(bytes: &[u8], library: script::Library) -> Result<Extraction, String> {
     let root = card::read(bytes)?;
     let parts = card::parts(&root)?;
     let mut out = Extraction::default();
@@ -179,7 +184,7 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, String> {
         });
         out.fields(at, card);
         if let Some(extensions) = card.get("extensions").and_then(Value::as_object) {
-            out.extensions(&format!("{at}/extensions"), extensions, parts.book.is_some());
+            out.extensions(&format!("{at}/extensions"), extensions, parts.book.is_some(), library);
         }
     }
     if let Some((at, book)) = &parts.book {
@@ -330,7 +335,7 @@ impl Extraction {
         }
     }
 
-    fn extensions(&mut self, at: &str, extensions: &Map<String, Value>, has_book: bool) {
+    fn extensions(&mut self, at: &str, extensions: &Map<String, Value>, has_book: bool, library: script::Library) {
         for (key, value) in extensions {
             let from = format!("{at}/{key}");
             let empty = match value {
@@ -359,11 +364,11 @@ impl Extraction {
                 }
                 "regex_scripts" => {
                     for (index, script) in value.as_array().into_iter().flatten().enumerate() {
-                        self.rewrite(&format!("{from}/{index}"), script);
+                        self.rewrite(&format!("{from}/{index}"), script, library);
                     }
                 }
                 _ if scripts_are_empty(value) => {}
-                "tavern_helper" | "TavernHelper_scripts" => self.scripts(&from, value),
+                "tavern_helper" | "TavernHelper_scripts" => self.scripts(&from, value, library),
                 key => {
                     // Settings of some other program. The host never reads
                     // them, so they are data unless they carry code.
@@ -382,24 +387,24 @@ impl Extraction {
     }
 
     /// Tavern Helper's scripts, in whichever of its layouts.
-    fn scripts(&mut self, from: &str, value: &Value) {
+    fn scripts(&mut self, from: &str, value: &Value, library: script::Library) {
         match value {
-            Value::Array(items) => items.iter().enumerate().for_each(|(index, item)| self.scripts(&format!("{from}/{index}"), item)),
+            Value::Array(items) => items.iter().enumerate().for_each(|(index, item)| self.scripts(&format!("{from}/{index}"), item, library)),
             Value::Object(map) => match map.get("content").and_then(Value::as_str) {
                 Some(code) => {
                     if map.get("enabled").and_then(Value::as_bool) == Some(false) {
                         return self.drop(&format!("{from}/content"), "switched off", code);
                     }
                     let name = map.get("name").and_then(Value::as_str).unwrap_or_default();
-                    self.script(&format!("{from}/content"), name, code);
+                    self.script(&format!("{from}/content"), name, code, library);
                 }
-                None => map.iter().for_each(|(key, item)| self.scripts(&format!("{from}/{key}"), item)),
+                None => map.iter().for_each(|(key, item)| self.scripts(&format!("{from}/{key}"), item, library)),
             },
             _ => {}
         }
     }
 
-    fn script(&mut self, from: &str, name: &str, code: &str) {
+    fn script(&mut self, from: &str, name: &str, code: &str, library: script::Library) {
         if code.trim().is_empty() {
             return;
         }
@@ -410,7 +415,7 @@ impl Extraction {
             self.rules.push(Rule { from: from.into(), name: name.into(), when: lit(true), effect: Effect::Tell { what: "library", with: vec![lit("MVU")] }, place: Value::Null });
             return;
         }
-        let found = script::read(code, true);
+        let found = script::read(code, true).link(library);
         if let Some(schema) = &found.schema {
             self.schema = Some(schema.clone());
         }
@@ -458,7 +463,7 @@ impl Extraction {
     }
 
     /// A rewriting rule is already data; a page with code in it is not.
-    fn rewrite(&mut self, from: &str, script: &Value) {
+    fn rewrite(&mut self, from: &str, script: &Value, library: script::Library) {
         let text = |key: &str| script.get(key).and_then(Value::as_str).unwrap_or_default();
         let (find, with) = (text("findRegex"), text("replaceString"));
         let whole = format!("{find}{with}");
@@ -470,7 +475,7 @@ impl Extraction {
         }
         let lower = with.to_lowercase();
         if ["<script", "<html", "<body", " onclick=", "javascript:"].iter().any(|mark| lower.contains(mark)) {
-            let found = script::page(with);
+            let found = script::page(with).link(library);
             return self.judge(from, text("scriptName"), "page", &whole, found);
         }
         self.count(Fate::Rules, whole.len());
