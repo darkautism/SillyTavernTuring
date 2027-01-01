@@ -842,7 +842,7 @@ impl Run<'_> {
             }
             BindingPattern::ArrayPattern(list) if list.rest.is_none() => {
                 for (at, item) in list.elements.iter().enumerate() {
-                    if let Some(item) = item.as_binding_pattern() {
+                    if let Some(item) = item {
                         self.take_apart(item, member_of(value.clone(), lit(at), env)?, env)?;
                     }
                 }
@@ -1082,6 +1082,9 @@ impl Run<'_> {
                 let mut out = op("object", Vec::new());
                 for property in &object.properties {
                     let ObjectPropertyKind::ObjectProperty(property) = property else { return Err("spread".into()) };
+                    if property.method || property.kind != PropertyKind::Init {
+                        return Err("method in an object".into());
+                    }
                     let key = match property.key.static_name() {
                         Some(key) => lit(key.as_str().ok_or("computed key")?),
                         None => value(property.key.as_expression().ok_or("computed key")?)?,

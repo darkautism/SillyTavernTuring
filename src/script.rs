@@ -530,13 +530,13 @@ impl Types<'_> {
         let mut fields = BTreeMap::new();
         for item in &object.properties {
             match item {
-                ObjectPropertyKind::ObjectProperty(item) => {
+                ObjectPropertyKind::ObjectProperty(item) if !item.method && item.kind == PropertyKind::Init => {
                     let key = item.key.static_name().ok_or("a computed field")?;
                     let key = key.as_str().ok_or("a computed field")?.to_string();
                     let made = self.of(&item.value, source, depth).map_err(|reason| if reason.contains(" in ") { reason } else { format!("{reason} in {key}") })?;
                     fields.insert(key, made);
                 }
-                ObjectPropertyKind::MethodProperty(_) => return Err("fields in an unknown form".into()),
+                ObjectPropertyKind::ObjectProperty(_) => return Err("fields in an unknown form".into()),
                 // `...Other.shape`
                 ObjectPropertyKind::SpreadProperty(other) => {
                     let inner = match &other.argument {
