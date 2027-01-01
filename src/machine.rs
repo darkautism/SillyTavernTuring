@@ -55,7 +55,7 @@ pub fn solve(found: &mut Extraction) {
 /// not understood could write anything, so one residue leaves all open.
 fn domains(found: &Extraction) -> BTreeMap<String, Vec<Option<Value>>> {
     let mut domains = BTreeMap::new();
-    if !found.residue.is_empty() || !found.closed {
+    if !found.known() || !found.closed {
         return domains;
     }
     let overlaps = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}.")) || b.starts_with(&format!("{a}."));
@@ -129,7 +129,7 @@ fn settle(found: &mut Extraction) -> bool {
 /// A variable that one entry works out afresh every time is only a name for
 /// its formula; entries after it can use the formula itself.
 fn inline(found: &mut Extraction) -> bool {
-    if !found.residue.is_empty() || !found.closed {
+    if !found.known() || !found.closed {
         return false;
     }
     let spot = |place: &Value| Some((place.get("position")?.clone(), place.get("order")?.as_i64()?));

@@ -56,6 +56,8 @@ pub enum Fate {
     Rules,
     Residue,
     Eliminated,
+    /// A page, kept whole for a sandbox and not taken apart.
+    Page,
 }
 
 /// What became of each part of the text. The spans cover it without gaps.

@@ -92,7 +92,7 @@ fn files(path: &Path, out: &mut Vec<PathBuf>) {
 fn check(paths: &[String], extract: &dyn Fn(Vec<u8>) -> Result<stt::Extraction, String>) -> ExitCode {
     let mut all = Vec::new();
     paths.iter().for_each(|path| files(Path::new(path), &mut all));
-    let (mut clean, mut read, mut left, mut input) = (0, 0, 0, 0);
+    let (mut clean, mut read, mut left, mut input, mut paged, mut pages) = (0, 0, 0, 0, 0, 0);
     let mut reasons: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     for path in &all {
@@ -106,8 +106,10 @@ fn check(paths: &[String], extract: &dyn Fn(Vec<u8>) -> Result<stt::Extraction, 
         read += 1;
         input += found.ledger.input;
         left += found.ledger.residue;
+        pages += found.ledger.pages;
         if found.residue.is_empty() {
             clean += 1;
+            paged += usize::from(found.ledger.pages > 0);
         } else {
             println!("{}  {} left", path.display(), found.residue.len());
         }
@@ -119,6 +121,7 @@ fn check(paths: &[String], extract: &dyn Fn(Vec<u8>) -> Result<stt::Extraction, 
         }
     }
     println!("\n{clean} of {read} files leave nothing; {left} of {input} bytes are residue");
+    println!("{paged} of those hold pages kept whole; {pages} bytes are such pages");
     let mut reasons: Vec<_> = reasons.into_iter().collect();
     reasons.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
     for (reason, (count, files)) in reasons {

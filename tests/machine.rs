@@ -117,3 +117,57 @@ fn code_a_card_loads_is_read_when_someone_has_it() {
     let trust = state(&found, "stat_data.trust");
     assert_eq!((&trust["initial"], &trust["shape"]["max"]), (&json!(5), &json!(100.0)));
 }
+
+fn page(script: &str) -> Value {
+    let card = json!({ "data": { "name": "t", "first_mes": "", "extensions": { "regex_scripts": [
+        { "scriptName": "look", "findRegex": "/x/", "replaceString": format!("<body><script>{script}</script></body>"), "markdownOnly": true }
+    ] } } });
+    serde_json::to_value(stt::extract(card.to_string().as_bytes()).unwrap()).unwrap()
+}
+
+#[test]
+fn a_page_is_kept_with_all_it_reads_and_does() {
+    let found = page(
+        "const all = window.parent.TavernHelper.getVariables({ type: 'chat' }); const me = SillyTavern.getContext().name1;
+         if (typeof DEBUG !== 'undefined' && typeof Mvu !== 'undefined') Mvu?.getMvuData(); window.mine = new SyntaxError('x');
+         document.body.onclick = () => triggerSlash('/send hi'); document.onclick = () => parent.Mvu.replaceMvuData(all); window['setChatMessages']([]);",
+    );
+    assert_eq!(found["residue"], json!([]));
+    let view = &found["rules"][0]["do"]["view"];
+    assert_eq!(view["reads"], json!(["Mvu.getMvuData", "SillyTavern.name1", "getVariables"]));
+    assert_eq!(view["acts"], json!([{ "call": "Mvu.replaceMvuData" }, { "call": "setChatMessages" }, { "call": "triggerSlash" }, { "call": "triggerSlash", "with": "/send hi" }]));
+    assert!(found["ledger"]["pages"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn a_page_that_reaches_past_what_it_is_offered_is_left_over() {
+    for (script, reason) in [
+        ("parent.document.querySelector('#send_but').click()", "reaches into the page around it"),
+        ("window.parent.$('#send_textarea').val('x')", "reaches into the page around it"),
+        ("parent.somethingElse(1)", "reaches into the page around it"),
+        ("const p = window.parent; p.document", "hands on the page around it"),
+        ("const p = parent; p.document", "uses parent"),
+        ("window[key]()", "reaches into window by a computed name"),
+        ("window.top['eval']('1')", "uses eval"),
+        ("unknownThing()", "calls unknownThing"),
+        ("fetch('/api/x')", "talks to a server"),
+    ] {
+        let found = page(script);
+        let reasons: Vec<_> = found["residue"].as_array().unwrap().iter().map(|one| one["reason"].as_str().unwrap().to_string()).collect();
+        assert!(reasons.iter().any(|one| one.contains(reason)), "{script}: {reasons:?}");
+    }
+}
+
+#[test]
+fn nothing_is_concluded_beside_a_page_that_can_write() {
+    let card = |script: &str| {
+        json!({ "data": { "name": "t", "first_mes": "", "extensions": { "regex_scripts": [
+            { "scriptName": "look", "findRegex": "/x/", "replaceString": format!("<body><script>{script}</script></body>"), "markdownOnly": true }
+        ] }, "character_book": { "entries": [
+            { "id": 1, "keys": [], "constant": true, "enabled": true, "insertion_order": 1, "content": "<% setvar('a', 1) %>", "extensions": {} },
+            { "id": 2, "keys": [], "constant": true, "enabled": true, "insertion_order": 2, "content": "<% if (getvar('a') === 2) { %>never<% } %>", "extensions": {} }
+        ] } } }).to_string()
+    };
+    let never = |script: &str| serde_json::to_string(&stt::extract(card(script).as_bytes()).unwrap().rules).unwrap().len();
+    assert!(never("getvar('a')") < never("replaceVariables({ a: 2 })"));
+}

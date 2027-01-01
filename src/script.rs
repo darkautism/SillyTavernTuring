@@ -47,12 +47,21 @@ pub struct Script {
     pub schema: Option<Type>,
     pub reads: BTreeSet<String>,
     /// Host functions it calls that change the story or act for the player.
-    pub acts: BTreeSet<String>,
+    pub acts: BTreeSet<Act>,
     /// Why it cannot be judged.
     pub unclear: BTreeSet<String>,
     /// Addresses of code it runs that is not in the card, and whether each
     /// is a page.
     pub loads: BTreeSet<(String, bool)>,
+}
+
+/// Something a page or script does to the story.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub struct Act {
+    pub call: String,
+    /// What it is first given, when that is written out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
 }
 
 const MOST_LOADS: usize = 64;
@@ -109,6 +118,24 @@ const PLAIN: &[&str] = &[
     "TextEncoder", "TextDecoder", "AbortController", "MutationObserver", "ResizeObserver", "IntersectionObserver", "CSS", "Path2D", "Uint8Array", "Uint8ClampedArray", "Uint16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array",
     "ArrayBuffer", "DataView", "crypto", "btoa", "atob", "screen", "innerWidth", "innerHeight", "scrollTo", "addEventListener", "removeEventListener", "dispatchEvent", "devicePixelRatio", "visualViewport", "event",
     "window", "self", "globalThis", "this", "arguments", "$", "jQuery", "_", "z", "toastr", "YAML", "Vue", "VueRouter", "Pinia", "gsap", "echarts", "Chart", "marked", "showdown", "dayjs", "moment", "tailwind", "lucide", "Swal", "d3", "exports", "module",
+    "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "SuppressedError", "DOMException", "WeakRef", "FinalizationRegistry", "Iterator", "Atomics", "SharedArrayBuffer",
+    "Int8Array", "Int16Array", "BigInt64Array", "BigUint64Array", "Float16Array", "AsyncDisposableStack", "DisposableStack",
+    "HTMLDivElement", "HTMLSpanElement", "HTMLButtonElement", "HTMLSelectElement", "HTMLCanvasElement", "HTMLVideoElement", "HTMLAudioElement", "HTMLMediaElement", "HTMLAnchorElement", "HTMLFormElement", "HTMLLabelElement",
+    "HTMLStyleElement", "HTMLLinkElement", "HTMLScriptElement", "HTMLTemplateElement", "HTMLDetailsElement", "HTMLDialogElement", "HTMLOptionElement", "HTMLBodyElement", "HTMLSlotElement", "HTMLCollection", "NodeList",
+    "SVGElement", "SVGSVGElement", "MathMLElement", "Document", "DocumentFragment", "ShadowRoot", "Text", "Comment", "CharacterData", "Attr", "Range", "Selection", "DOMRect", "DOMMatrix", "DOMPoint", "DOMTokenList", "EventTarget",
+    "UIEvent", "FocusEvent", "InputEvent", "TouchEvent", "Touch", "WheelEvent", "DragEvent", "ClipboardEvent", "AnimationEvent", "TransitionEvent", "MessageEvent", "ErrorEvent", "ProgressEvent", "StorageEvent", "PromiseRejectionEvent", "CompositionEvent",
+    "Storage", "StyleSheet", "CSSStyleSheet", "CSSRule", "CSSStyleRule", "CSSImportRule", "CSSFontFaceRule", "CSSMediaRule", "CSSKeyframesRule", "FontFace", "customElements", "CustomElementRegistry", "ImageData", "ImageBitmap", "createImageBitmap", "OffscreenCanvas",
+    "CanvasRenderingContext2D", "WebGLRenderingContext", "WebGL2RenderingContext", "AbortSignal", "Headers", "Request", "Response", "ReadableStream", "WritableStream", "TransformStream", "CompressionStream", "DecompressionStream", "FileList", "MediaQueryList",
+    "MutationRecord", "PerformanceObserver", "ResizeObserverEntry", "IDBKeyRange", "IDBRequest", "scrollX", "scrollY", "scroll", "scrollBy", "pageXOffset", "pageYOffset", "outerWidth", "outerHeight", "getSelection", "cancelIdleCallback", "reportError", "isSecureContext",
+    "origin", "name", "WorkerGlobalScope", "process", "global", "define", "require", "DOMPurify", "hljs", "React", "ReactDOM", "anime", "THREE", "PIXI", "Sortable", "html2canvas", "Typed", "confetti", "pako", "JSZip", "LZString", "jsyaml", "JSON5", "Zod",
+];
+
+/// What the site around a page offers through `SillyTavern`, without being
+/// changed by it.
+const LOOKS: &[&str] = &[
+    "chat", "name1", "name2", "characters", "characterId", "chatId", "groups", "groupId", "chatMetadata", "extensionSettings", "getCurrentChatId", "getRequestHeaders", "eventTypes", "event_types", "tokenizers", "getTokenCountAsync",
+    "getTokenCount", "substituteParams", "substituteParamsExtended", "getCharacterCardFields", "getThumbnailUrl", "onlineStatus", "maxContext", "mainApi", "chatCompletionSettings", "textCompletionSettings", "powerUserSettings", "isMobile", "shouldSendOnEnter", "t", "translate",
+    "getCurrentLocale", "uuidv4", "humanizedDateTime", "timestampToMoment", "loadWorldInfo", "getWorldInfoPrompt", "getPresetManager", "POPUP_TYPE", "POPUP_RESULT", "Popup", "callGenericPopup", "callPopup", "showLoader", "hideLoader", "messageFormatting", "libs", "symbols", "constants",
 ];
 
 /// Members of `window` that lead out of the page.
@@ -201,6 +228,57 @@ impl<'a> Visit<'a> for Names {
     }
 }
 
+/// The names from a global down to what is used of it: `window.a?.b.c` is
+/// `a`, `b`, `c`. Around a page is the same site it was written for, so what
+/// `parent` and `top` hold is what the page is given itself.
+struct Path {
+    names: Vec<String>,
+    /// Reached through the page around this one.
+    outside: bool,
+}
+
+fn path_of(expression: &Expression, own: &BTreeSet<String>) -> Option<Path> {
+    let mut names = Vec::new();
+    let mut at = expression;
+    loop {
+        at = match at {
+            Expression::Identifier(name) if !own.contains(name.name.as_str()) => {
+                names.push(name.name.to_string());
+                break;
+            }
+            Expression::StaticMemberExpression(member) => {
+                names.push(member.property.name.to_string());
+                &member.object
+            }
+            Expression::ComputedMemberExpression(member) => match &member.expression {
+                Expression::StringLiteral(key) => {
+                    names.push(key.value.as_str()?.to_string());
+                    &member.object
+                }
+                _ => return None,
+            },
+            // `SillyTavern.getContext()` is what `SillyTavern` offers.
+            Expression::CallExpression(call) if call.arguments.is_empty() => match &call.callee {
+                Expression::StaticMemberExpression(member) if member.property.name == "getContext" => &member.object,
+                _ => return None,
+            },
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::StaticMemberExpression(member) => {
+                    names.push(member.property.name.to_string());
+                    &member.object
+                }
+                _ => return None,
+            },
+            Expression::ParenthesizedExpression(inner) => &inner.expression,
+            _ => return None,
+        };
+    }
+    names.reverse();
+    let lead = names.iter().take_while(|name| matches!(name.as_str(), "window" | "self" | "globalThis" | "parent" | "top")).count();
+    let outside = names[..lead].iter().any(|name| matches!(name.as_str(), "parent" | "top"));
+    Some(Path { names: names.split_off(lead), outside })
+}
+
 struct Reach<'f> {
     found: &'f mut Script,
     own: BTreeSet<String>,
@@ -213,11 +291,64 @@ impl Reach<'_> {
         }
     }
 
+    fn act(&mut self, name: &str) {
+        self.found.acts.insert(Act { call: name.into(), with: None });
+    }
+
+    /// Judges a use of something global. False when it says nothing by
+    /// itself and its parts have to be looked at.
+    fn path(&mut self, path: &Path) -> bool {
+        let names: Vec<&str> = path.names.iter().map(String::as_str).collect();
+        match names.as_slice() {
+            [] => false,
+            ["TavernHelper", name, ..] => {
+                self.name(name);
+                true
+            }
+            ["Mvu", key, ..] => {
+                let name = format!("Mvu.{key}");
+                if READS.contains(&name.as_str()) {
+                    self.found.reads.insert(name);
+                } else {
+                    self.act(&name);
+                }
+                true
+            }
+            ["SillyTavern", "getContext"] => true,
+            ["SillyTavern", name, ..] => {
+                let whole = format!("SillyTavern.{name}");
+                if LOOKS.contains(name) {
+                    self.found.reads.insert(whole);
+                } else {
+                    self.act(&whole);
+                }
+                true
+            }
+            // The host's own page: its boxes, buttons and styles.
+            ["document" | "$" | "jQuery", ..] if path.outside => {
+                self.found.unclear.insert("reaches into the page around it".into());
+                true
+            }
+            [name, ..] if path.outside || path.names.len() > 1 || DOORS.contains(name) || HOST.contains(name) || READS.contains(name) => {
+                let known = DOORS.contains(name) || HOST.contains(name) || READS.contains(name);
+                if known {
+                    self.name(name);
+                } else if path.outside && !PLAIN.contains(name) {
+                    self.found.unclear.insert("reaches into the page around it".into());
+                } else if !path.outside {
+                    return false;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn name(&mut self, name: &str) {
         if READS.contains(&name) {
             self.found.reads.insert(name.into());
         } else if HOST.contains(&name) {
-            self.found.acts.insert(name.into());
+            self.act(name);
         } else if matches!(name, "eval" | "Function" | "Worker" | "SharedWorker" | "importScripts" | "postMessage" | "parent" | "top" | "opener") {
             self.found.unclear.insert(format!("uses {name}"));
         } else if matches!(name, "fetch" | "XMLHttpRequest" | "WebSocket" | "EventSource") {
@@ -253,34 +384,71 @@ impl<'a> Visit<'a> for Reach<'_> {
     }
 
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
-        if let Expression::Identifier(object) = member.object() {
-            let object = object.name.as_str();
-            let key = member.static_property_name();
-            let key = key.as_ref().and_then(|key| key.as_str());
-            if object == "Mvu" {
-                match key {
-                    Some(key) if READS.contains(&format!("Mvu.{key}").as_str()) => drop(self.found.reads.insert(format!("Mvu.{key}"))),
-                    Some(key) => drop(self.found.acts.insert(format!("Mvu.{key}"))),
-                    None => drop(self.found.unclear.insert("hands on Mvu".into())),
+        let whole = match member {
+            MemberExpression::StaticMemberExpression(inner) => path_of(&inner.object, &self.own).map(|mut path| {
+                let last = inner.property.name.as_str();
+                // `window.parent` itself names nothing yet.
+                if path.names.is_empty() && matches!(last, "parent" | "top" | "window" | "self") {
+                    path.outside |= matches!(last, "parent" | "top");
+                } else {
+                    path.names.push(last.into());
                 }
+                path
+            }),
+            MemberExpression::ComputedMemberExpression(inner) => {
+                self.visit_expression(&inner.expression);
+                match (path_of(&inner.object, &self.own), &inner.expression) {
+                    (Some(mut path), Expression::StringLiteral(key)) => {
+                        path.names.push(key.value.as_str().unwrap_or_default().into());
+                        Some(path)
+                    }
+                    (Some(path), _) if path.names.is_empty() => {
+                        self.found.unclear.insert("reaches into window by a computed name".into());
+                        return;
+                    }
+                    _ => return self.visit_expression(&inner.object),
+                }
+            }
+            MemberExpression::PrivateFieldExpression(_) => None,
+        };
+        if let Some(path) = whole {
+            if path.names.is_empty() {
+                self.found.unclear.insert("hands on the page around it".into());
                 return;
             }
-            if matches!(object, "window" | "self" | "globalThis") && !self.own.contains(object) {
-                match key {
-                    Some(key) if DOORS.contains(&key) || HOST.contains(&key) || READS.contains(&key) => self.name(key),
-                    Some(_) => {}
-                    None => drop(self.found.unclear.insert(format!("reaches into {object} by a computed name"))),
-                }
-                if let MemberExpression::ComputedMemberExpression(member) = member {
-                    self.visit_expression(&member.expression);
-                }
+            // A plain member of `window` is the page's own.
+            let bare = matches!(member.object(), Expression::Identifier(name) if matches!(name.name.as_str(), "window" | "self" | "globalThis"));
+            if self.path(&path) || bare {
                 return;
             }
         }
         walk::walk_member_expression(self, member);
     }
 
+    // Asking whether something is there does not use it.
+    fn visit_unary_expression(&mut self, unary: &UnaryExpression<'a>) {
+        if unary.operator != oxc_syntax::operator::UnaryOperator::Typeof {
+            walk::walk_unary_expression(self, unary);
+        }
+    }
+
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if let Some(path) = path_of(&call.callee, &self.own)
+            && let Some(name) = path.names.last()
+            && (HOST.contains(&name.as_str()) || path.names.len() == 2 && matches!(path.names[0].as_str(), "Mvu" | "SillyTavern"))
+        {
+            let first = match call.arguments.first().and_then(Argument::as_expression) {
+                Some(Expression::StringLiteral(text)) => text.value.as_str().map(str::to_string),
+                Some(Expression::TemplateLiteral(text)) if text.expressions.is_empty() => text.quasis.first().and_then(|part| part.value.cooked.as_ref()).and_then(|text| text.as_str()).map(str::to_string),
+                _ => None,
+            };
+            let call = if path.names.len() == 2 && path.names[0] != "TavernHelper" { path.names.join(".") } else { name.clone() };
+            if let Some(with) = first
+                && !READS.contains(&call.as_str())
+            {
+                self.found.acts.insert(Act { call, with: Some(with) });
+            }
+        }
         if let Expression::StaticMemberExpression(member) = &call.callee {
             let method = member.property.name.as_str();
             // jQuery's `load` and `getScript` run what they fetch, and a

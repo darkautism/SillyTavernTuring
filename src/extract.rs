@@ -101,8 +101,9 @@ pub enum Effect {
     /// The model decides; the engine only knows what it may touch.
     ModelWrites(String),
     Tell { what: &'static str, with: Vec<Expr> },
-    /// Something shown that can look at the story and never change it.
-    View { id: String, reads: BTreeSet<String> },
+    /// A page or script kept whole, with all it can learn of the story and
+    /// all it can do to it. The host runs it where nothing else is in reach.
+    View { id: String, reads: BTreeSet<String>, acts: BTreeSet<script::Act> },
     Rewrite { find: String, with: String, on: Value },
     /// The parts once for every item of `over`. `start` and `next` are the
     /// values carried from turn to turn, read as `$loop.ID.held.N`.
@@ -165,6 +166,8 @@ pub struct Ledger {
     pub rules: usize,
     pub residue: usize,
     pub eliminated: usize,
+    /// Pages kept whole: what they do is known, how they look is not.
+    pub pages: usize,
 }
 
 /// Card fields that reach the model, in the order the host sends them.
@@ -222,7 +225,7 @@ pub fn extract_with(bytes: &[u8], library: Library) -> Result<Extraction, String
     machine::solve(&mut out);
     out.connect();
     let ledger = &out.ledger;
-    assert_eq!(ledger.input, ledger.data + ledger.state + ledger.rules + ledger.residue + ledger.eliminated, "every byte is accounted for");
+    assert_eq!(ledger.input, ledger.data + ledger.state + ledger.rules + ledger.residue + ledger.eliminated + ledger.pages, "every byte is accounted for");
     Ok(out)
 }
 
@@ -234,7 +237,13 @@ impl Extraction {
             Fate::Rules => &mut self.ledger.rules,
             Fate::Residue => &mut self.ledger.residue,
             Fate::Eliminated => &mut self.ledger.eliminated,
+            Fate::Page => &mut self.ledger.pages,
         } += bytes;
+    }
+
+    /// Whether everything that can write state is known.
+    pub(crate) fn known(&self) -> bool {
+        self.residue.is_empty() && !self.rules.iter().any(|rule| matches!(&rule.effect, Effect::View { acts, .. } if !acts.is_empty()))
     }
 
     fn leave(&mut self, from: &str, reason: impl Into<String>, text: &str) {
@@ -436,13 +445,14 @@ impl Extraction {
         self.judge(from, name, "script", code, found);
     }
 
-    /// Code that can only look at the story is part of how it is shown. Code
-    /// that can change it, or cannot be judged, is left over with the reason.
+    /// A page is kept with what it reads and does. A script that changes the
+    /// story does so unseen, and code that cannot be judged could do
+    /// anything: both are left over with the reason.
     fn judge(&mut self, from: &str, name: &str, what: &'static str, code: &str, found: script::Script) {
-        if found.acts.is_empty() && found.unclear.is_empty() {
-            self.count(Fate::Data, code.len());
+        if found.unclear.is_empty() && (found.acts.is_empty() || what == "page") {
+            self.count(Fate::Page, code.len());
             let id = self.datum(from, name, code);
-            self.rules.push(Rule { from: from.into(), name: name.into(), when: lit(true), effect: Effect::View { id, reads: found.reads }, place: Value::Null });
+            self.rules.push(Rule { from: from.into(), name: name.into(), when: lit(true), effect: Effect::View { id, reads: found.reads, acts: found.acts }, place: Value::Null });
             return;
         }
         self.count(Fate::Residue, code.len());
@@ -450,7 +460,7 @@ impl Extraction {
             self.leave(from, format!("{what} {reason}"), "");
         }
         if !found.acts.is_empty() {
-            self.leave(from, format!("{what} that changes the story: {}", found.acts.into_iter().collect::<Vec<_>>().join(", ")), "");
+            self.leave(from, format!("{what} that changes the story: {}", found.acts.into_iter().map(|act| act.call).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")), "");
         }
         if let Some(last) = self.residue.last_mut() {
             last.text = code.into();
