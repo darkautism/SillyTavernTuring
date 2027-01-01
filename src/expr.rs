@@ -79,6 +79,15 @@ fn nothing(value: &Value) -> bool {
     special(value) == Some("undefined")
 }
 
+/// Whether anything in it has fields whose order could be seen.
+fn unordered(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.len() > 1 || map.values().any(unordered),
+        Value::Array(items) => items.iter().any(unordered),
+        _ => false,
+    }
+}
+
 /// As `JSON.stringify` writes it: without what is `undefined`, NaN as null.
 fn written(value: Value) -> Value {
     match value {
@@ -420,6 +429,7 @@ fn pure(name: &str, args: &[Option<Value>]) -> Option<Option<Value>> {
             (Some(Value::Array(a)), Some(b)) => Some(a.iter().chain([b]).cloned().collect()),
             _ => Some(json!(to_text(a) + &to_text(b))),
         },
+        "keys" | "values" | "entries" | "json-text" if !cfg!(feature = "order") && a.as_ref().is_some_and(unordered) => return None,
         "keys" => Some(match a {
             Some(Value::Object(map)) => map.keys().map(|key| json!(key)).collect(),
             Some(Value::Array(items)) => (0..items.len()).map(|at| json!(at.to_string())).collect(),
@@ -622,5 +632,18 @@ fn loose_equal(a: &Option<Value>, b: &Option<Value>) -> bool {
         (Some(Value::String(a)), Some(Value::String(b))) => a == b,
         (Some(Value::Array(_) | Value::Object(_)), Some(Value::Array(_) | Value::Object(_))) => strict_equal(a, b),
         _ => to_number(a) == to_number(b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_order_of_fields_is_the_card_s_or_is_not_answered() {
+        let object: Value = serde_json::from_str(r#"{"b":1,"a":2}"#).unwrap();
+        let keys = pure("keys", &[Some(object)]);
+        if cfg!(feature = "order") { assert_eq!(keys, Some(Some(json!(["b", "a"])))) } else { assert_eq!(keys, None) }
+        assert_eq!(pure("keys", &[Some(json!({ "a": 1 }))]), Some(Some(json!(["a"]))));
     }
 }

@@ -24,14 +24,19 @@ oxc_span = "0.155"
 oxc_syntax = "0.155"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = "1"
 serde_yaml_ng = "0.10"
 sha2 = "0.10"
 ureq = { version = "3", optional = true }
 url = "2"
 
 [features]
-default = ["fetch"]
+default = ["fetch", "order"]
+# Keeps the fields of an object in the order the card has them, as JavaScript
+# does. It changes serde_json for everything built together with this, so a
+# program that relies on sorted fields leaves it out; what depends on the
+# order is then left unsolved rather than answered wrongly.
+order = ["serde_json/preserve_order"]
 # A way to bring the files a card refers to. Without it the library only says
 # which they are and reads the ones it is given.
 fetch = ["dep:ureq"]
