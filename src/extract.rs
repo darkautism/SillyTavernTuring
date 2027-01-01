@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     card::{self, Entry},
     expr::{Expr, and, lit, not, op},
+    files::{self, File, Library},
     initvar,
     machine::{self, Move, Phase},
     mvu, reduce, script,
@@ -19,6 +20,9 @@ pub struct Extraction {
     pub data: Vec<Datum>,
     pub state: Vec<State>,
     pub rules: Vec<Rule>,
+    /// What its pages need and the card does not carry.
+    #[serde(serialize_with = "listed")]
+    pub files: BTreeMap<String, File>,
     pub residue: Vec<Residue>,
     /// Removed because it can have no effect, each with the reason.
     pub eliminated: Vec<Residue>,
@@ -34,6 +38,10 @@ pub struct Extraction {
     /// same variables, so nothing is concluded from what the book never does.
     #[serde(skip)]
     pub(crate) closed: bool,
+}
+
+fn listed<S: serde::Serializer>(files: &BTreeMap<String, File>, to: S) -> Result<S::Ok, S::Error> {
+    to.collect_seq(files.values())
 }
 
 /// Text that never changes.
@@ -172,8 +180,10 @@ pub fn extract(bytes: &[u8]) -> Result<Extraction, String> {
     extract_with(bytes, &|_| None)
 }
 
-/// `library` answers with the code at an address the card loads from.
-pub fn extract_with(bytes: &[u8], library: script::Library) -> Result<Extraction, String> {
+/// `library` answers with what is at an address the card refers to. One it
+/// does not have is asked for and left over, so calling again with everything
+/// asked for gets further.
+pub fn extract_with(bytes: &[u8], library: Library) -> Result<Extraction, String> {
     let root = card::read(bytes)?;
     let parts = card::parts(&root)?;
     let mut out = Extraction::default();
@@ -198,6 +208,10 @@ pub fn extract_with(bytes: &[u8], library: script::Library) -> Result<Extraction
             effect: Effect::ModelWrites("stat_data".into()),
             place: Value::Null,
         });
+    }
+    let missing: Vec<_> = out.files.values().filter(|file| file.hash.is_none() && !files::is_font(&file.address)).map(|file| (file.used_by.first().cloned().unwrap_or_default(), file.address.clone())).collect();
+    for (from, address) in missing {
+        out.leave(&from, format!("file that is not there: {address}"), "");
     }
     out.closed = parts.card.is_some();
     if let Some(schema) = out.schema.take() {
@@ -335,7 +349,7 @@ impl Extraction {
         }
     }
 
-    fn extensions(&mut self, at: &str, extensions: &Map<String, Value>, has_book: bool, library: script::Library) {
+    fn extensions(&mut self, at: &str, extensions: &Map<String, Value>, has_book: bool, library: Library) {
         for (key, value) in extensions {
             let from = format!("{at}/{key}");
             let empty = match value {
@@ -387,7 +401,7 @@ impl Extraction {
     }
 
     /// Tavern Helper's scripts, in whichever of its layouts.
-    fn scripts(&mut self, from: &str, value: &Value, library: script::Library) {
+    fn scripts(&mut self, from: &str, value: &Value, library: Library) {
         match value {
             Value::Array(items) => items.iter().enumerate().for_each(|(index, item)| self.scripts(&format!("{from}/{index}"), item, library)),
             Value::Object(map) => match map.get("content").and_then(Value::as_str) {
@@ -404,7 +418,7 @@ impl Extraction {
         }
     }
 
-    fn script(&mut self, from: &str, name: &str, code: &str, library: script::Library) {
+    fn script(&mut self, from: &str, name: &str, code: &str, library: Library) {
         if code.trim().is_empty() {
             return;
         }
@@ -463,7 +477,7 @@ impl Extraction {
     }
 
     /// A rewriting rule is already data; a page with code in it is not.
-    fn rewrite(&mut self, from: &str, script: &Value, library: script::Library) {
+    fn rewrite(&mut self, from: &str, script: &Value, library: Library) {
         let text = |key: &str| script.get(key).and_then(Value::as_str).unwrap_or_default();
         let (find, with) = (text("findRegex"), text("replaceString"));
         let whole = format!("{find}{with}");
@@ -472,6 +486,11 @@ impl Extraction {
         }
         if script.get("disabled").and_then(Value::as_bool) == Some(true) {
             return self.drop(from, "switched off", &whole);
+        }
+        if script.get("promptOnly").and_then(Value::as_bool) != Some(true) {
+            for address in files::collect(with, find, from, library, &mut self.files) {
+                self.leave(from, format!("address made up during play: {address}"), "");
+            }
         }
         let lower = with.to_lowercase();
         if ["<script", "<html", "<body", " onclick=", "javascript:"].iter().any(|mark| lower.contains(mark)) {

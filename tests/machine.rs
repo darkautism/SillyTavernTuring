@@ -108,8 +108,8 @@ fn code_a_card_loads_is_read_when_someone_has_it() {
     let alone = serde_json::to_value(stt::extract(bytes.as_bytes()).unwrap()).unwrap();
     assert_eq!(alone["residue"][0]["reason"], "script loads code from elsewhere");
     let library = |address: &str| match address {
-        "https://example.com/a/types.js" => Some("import { trust } from './trust.js'; registerMvuSchema(z.object({ trust: z.number().min(0).max(100).prefault(5) }))".to_string()),
-        "https://example.com/a/trust.js" => Some("export const trust = 1;".to_string()),
+        "https://example.com/a/types.js" => Some("import { trust } from './trust.js'; registerMvuSchema(z.object({ trust: z.number().min(0).max(100).prefault(5) }))".as_bytes().to_vec()),
+        "https://example.com/a/trust.js" => Some(b"export const trust = 1;".to_vec()),
         _ => None,
     };
     let found = serde_json::to_value(stt::extract_with(bytes.as_bytes(), &library).unwrap()).unwrap();

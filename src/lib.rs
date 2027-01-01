@@ -5,6 +5,9 @@
 pub mod card;
 pub mod expr;
 pub mod extract;
+#[cfg(feature = "fetch")]
+pub mod fetch;
+pub mod files;
 pub mod initvar;
 pub mod machine;
 mod macros;

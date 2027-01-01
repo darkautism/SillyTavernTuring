@@ -1,6 +1,7 @@
 //! Reads the JavaScript a card brings along: what it declares about the
 //! state, and whether it can change the story at all.
 
+use crate::files::Library;
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_allocator::Allocator;
@@ -54,9 +55,6 @@ pub struct Script {
     pub loads: BTreeSet<(String, bool)>,
 }
 
-/// Code by its address, for whoever has it.
-pub type Library<'l> = &'l dyn Fn(&str) -> Option<String>;
-
 const MOST_LOADS: usize = 64;
 
 impl Script {
@@ -68,7 +66,7 @@ impl Script {
             if !seen.insert(address.clone()) {
                 continue;
             }
-            let code = if seen.len() > MOST_LOADS { None } else { library(&address) };
+            let code = if seen.len() > MOST_LOADS { None } else { library(&address).and_then(|body| String::from_utf8(body).ok()) };
             let Some(code) = code else {
                 self.unclear.insert("loads code from elsewhere".into());
                 continue;
